@@ -14,8 +14,59 @@ jobs:
         working-directory: sender
     steps:
       - uses: actions/checkout@v6
+      - name: Check release tag against the desktop version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version=$(cargo pkgid --locked -p c6-ui)
+          test "$GITHUB_REF_NAME" = "v${version##*@}"
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - run: cargo build --locked --features desktop
       - run: cargo test --locked --features desktop
       - run: cargo run --locked -- check ../examples/attention.json
+      - name: Package macOS app
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          sh ../macos/build.sh
+          ditto -c -k --keepParent "../macos/.build/C6 Studio.app" "C6-Studio-$GITHUB_REF_NAME-macOS-arm64.zip"
+      - name: Package Windows app
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Windows'
+        run: |
+          cargo build --locked --release --features desktop --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/x86_64-pc-windows-msvc/release/c6-ui.exe 'C6 Studio.exe'
+          Compress-Archive 'C6 Studio.exe' "C6-Studio-$env:GITHUB_REF_NAME-Windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os != 'Linux'
+        with:
+          name: studio-${{ runner.os }}
+          path: sender/C6-Studio-*.zip
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: studio-*
+          merge-multiple: true
+      - name: Publish both packages and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mac="C6-Studio-$GITHUB_REF_NAME-macOS-arm64.zip"
+          win="C6-Studio-$GITHUB_REF_NAME-Windows-x64.zip"
+          unzip -t "$mac" "C6 Studio.app/Contents/MacOS/C6Studio"
+          unzip -t "$win" "C6 Studio.exe"
+          sha256sum "$mac" "$win" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            --title "C6 Studio $GITHUB_REF_NAME" \
+            --notes "macOS (Apple silicon) is ad-hoc signed, not notarized. Windows (x64) is unsigned. Extract the ZIP before launching." \
+            "$mac" "$win" SHA256SUMS

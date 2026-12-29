@@ -14,6 +14,14 @@ transport. Firmware uses ESP-IDF/C++ and the vendor's board/display integration.
 
 ## C6 Studio desktop app
 
+Download the ZIP for **macOS (Apple silicon)** or **Windows (x64)** from
+[GitHub Releases](https://github.com/ameydeshpande30/ESP32-C6-Touch-AMOLED-2.16-UI-Remote/releases).
+Compare its SHA-256 digest with `SHA256SUMS`, then extract the archive.
+Move **C6 Studio.app** to Applications or **C6 Studio.exe** to a permanent
+folder. For automatic startup, follow step 4 for your OS below. The macOS app
+is ad-hoc signed, not notarized; the Windows executable is unsigned. Your OS
+may block downloaded builds. You can build locally instead.
+
 The same Rust UI targets macOS, Windows and Linux. Only macOS has been tested
 with this board. Install Rust 1.88+ and the native build tools for your OS:
 Xcode Command Line Tools on macOS, Visual Studio C++ Build Tools on Windows,
@@ -538,6 +546,11 @@ The sender deliberately uses 20-byte frames even if the negotiated MTU is larger
 This favors portability over throughput.
 
 ## Development checks
+
+To publish a desktop release, push an annotated `vX.Y.Z` tag matching the
+version in [Cargo.toml](sender/Cargo.toml) on the intended commit. GitHub
+Actions publishes both ZIPs and checksums only after the matrix passes.
+Branch pushes, pull requests and manual runs do not publish releases.
 
 ```sh
 cargo fmt --manifest-path sender/Cargo.toml --check
