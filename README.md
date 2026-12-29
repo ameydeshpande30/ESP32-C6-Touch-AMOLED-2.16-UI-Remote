@@ -71,9 +71,8 @@ cargo run --locked --release --manifest-path sender/Cargo.toml --features deskto
    choose **Create shortcuts here**. To disable startup, delete only the shortcut.
 
 On either platform, sign out and back in to verify Studio opens once. To update,
-quit Studio and replace the installed copy at the same path. **Startup opens
-the window only**: it does not send a screen or enable the local API. Start
-the API manually and supply its new token to integrations after each restart.
+quit Studio and replace the installed copy at the same path. Startup opens
+Studio and its loopback API, but does not select a display or send a screen.
 
 ### Using Studio
 
@@ -83,17 +82,21 @@ Ready, Dashboard or Complete using text, color and motion controls. You can
 also drop a v1 JSON file onto the window. Refresh Active Apps to read the
 display's current selection and named apps. A snapshot is not a live subscription;
 refresh after swiping, external updates or expiry.
-Click **Scan for displays**, select the display ID, then **Send screen**.
+Click **Scan for displays**, select the display ID, then **Pair / verify**.
+On first use enter the six-digit code shown on the display in the system
+Bluetooth prompt, not Studio. Already paired displays normally skip the prompt.
+Verification syncs the clock and reads active apps without uploading a screen.
 Opening an example never sends it automatically.
 
 ### Active apps and agent hooks
 
-For the running Studio app, select your display, click **Start local API**, then
-**Copy token**. Supply it privately as `C6_STUDIO_TOKEN` to a trusted local
-agent or script. Never put it in a prompt, command argument, or committed file.
-The API is off by default, locks the selected display, and generates a new
-token on each start. **Stop local API** stops accepting new requests; a send
-already in progress may finish.
+Studio starts its API on `127.0.0.1:47832` automatically. **Any local process,
+including other users' programs, can send or remove apps without a token.**
+Browser-origin requests are rejected. The API targets the selected display
+after successful verification, refresh or manual delivery in this session.
+Until then it returns HTTP 503. Bluetooth pairing is still required.
+**Stop local API** stops new requests until restarted or Studio reopens;
+an in-progress send may finish.
 
 The [c6-display skill](.github/skills/c6-display/SKILL.md) explains the themes
 and templates. Its [Node helper](.github/skills/c6-display/hook.mjs) runs from
@@ -109,9 +112,9 @@ node .github/skills/c6-display/hook.mjs done build-1        # finished or cancel
 node .github/skills/c6-display/hook.mjs complete result-1   # optional, success only
 ```
 
-Append `--print` to inspect JSON offline without a token. Other applications
+Append `--print` to inspect JSON offline. Other applications
 can POST the same v1 JSON to `http://127.0.0.1:47832/v1/screen` with
-`Content-Type: application/json` and `Authorization: Bearer <token>`. Wait for
+`Content-Type: application/json`. Wait for
 HTTP 200 and `{"applied":true}` before submitting another update. HTTP 409
 means busy; if a request times out, refresh Active Apps before retrying.
 Use a separate ID for an alert so dismissing it does not delete the build.

@@ -6,7 +6,7 @@ rust-version = "1.88"
 description = "Send JSON-defined screens to a Waveshare ESP32-C6 over BLE"
 
 [features]
-desktop = ["dep:eframe", "dep:image", "dep:axum", "tokio/sync", "tokio/net"]
+desktop = ["dep:eframe", "dep:image", "dep:axum", "dep:winresource", "tokio/sync", "tokio/net"]
 
 [dependencies]
 axum = { version = "0.8", optional = true, default-features = false, features = ["http1", "tokio", "json"] }
@@ -21,3 +21,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "signal"] }
 uuid = { version = "1", features = ["v4"] }
+
+[target."cfg(windows)".build-dependencies]
+winresource = { version = "0.1.34", default-features = false, optional = true }

@@ -3,6 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key><string>C6Studio</string>
+    <key>CFBundleIconFile</key><string>C6Studio.icns</string>
     <key>CFBundleIdentifier</key><string>local.c6remote.studio</string>
     <key>CFBundleName</key><string>C6 Studio</string>
     <key>CFBundlePackageType</key><string>APPL</string>

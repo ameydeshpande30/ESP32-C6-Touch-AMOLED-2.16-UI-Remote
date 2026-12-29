@@ -28,13 +28,13 @@ impl Request {
 
 struct Endpoint {
     ctx: egui::Context,
-    authorization: String,
+    host: String,
+    localhost: String,
     sender: mpsc::Sender<Request>,
     available: Arc<Semaphore>,
 }
 
 pub struct Bridge {
-    token: String,
     receiver: mpsc::Receiver<Request>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -48,7 +48,7 @@ impl Bridge {
     fn serve(ctx: egui::Context, listener: TcpListener) -> Result<Self> {
         listener.set_nonblocking(true)?;
         let listener = tokio::net::TcpListener::from_std(listener)?;
-        let token = uuid::Uuid::new_v4().simple().to_string();
+        let address = listener.local_addr()?;
         let (sender, receiver) = mpsc::channel(1);
         let app = Router::new()
             .route("/v1/screen", post(update))
@@ -56,7 +56,8 @@ impl Bridge {
             .with_state(Arc::new(Endpoint {
                 ctx,
                 sender,
-                authorization: format!("Bearer {token}"),
+                host: address.to_string(),
+                localhost: format!("localhost:{}", address.port()),
                 available: Arc::new(Semaphore::new(1)),
             }));
         let task = tokio::spawn(async move {
@@ -64,15 +65,7 @@ impl Bridge {
                 eprintln!("Local Studio API stopped: {error}");
             }
         });
-        Ok(Self {
-            token,
-            receiver,
-            task,
-        })
-    }
-
-    pub fn token(&self) -> &str {
-        &self.token
+        Ok(Self { receiver, task })
     }
 
     pub fn try_recv(&mut self) -> Option<Request> {
@@ -93,10 +86,13 @@ async fn update(
     body: Bytes,
 ) -> (StatusCode, Json<Value>) {
     let error = |code, message: &str| (code, Json(json!({"error": message})));
-    if headers.get(header::AUTHORIZATION).map(|h| h.as_bytes())
-        != Some(endpoint.authorization.as_bytes())
+    // Native loopback clients only: reject browser origins and rebound hostnames.
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+    if headers.contains_key(header::ORIGIN)
+        || headers.contains_key("sec-fetch-site")
+        || !host.is_some_and(|h| h == endpoint.host || h.eq_ignore_ascii_case(&endpoint.localhost))
     {
-        return error(StatusCode::UNAUTHORIZED, "Studio token required");
+        return error(StatusCode::FORBIDDEN, "local apps only");
     }
     if !headers
         .get(header::CONTENT_TYPE)
@@ -134,6 +130,7 @@ async fn update(
     match result.await {
         Ok(Ok(())) => (StatusCode::OK, Json(json!({"applied":true}))),
         Ok(Err(msg)) if msg == "busy" => error(StatusCode::CONFLICT, "busy"),
+        Ok(Err(msg)) if msg == "display not ready" => error(StatusCode::SERVICE_UNAVAILABLE, &msg),
         Ok(Err(msg)) => error(StatusCode::BAD_GATEWAY, &msg),
         Err(_) => error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -148,13 +145,13 @@ mod tests {
     use std::io::{Read, Write};
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn loopback_requires_token_and_waits_for_display_ack() {
+    async fn loopback_accepts_native_clients_and_waits_for_display_ack() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let mut bridge = Bridge::serve(egui::Context::default(), listener).unwrap();
-        let post = |token: &str, body: &str| {
+        let post = |host: &str, body: &str| {
             let wire = format!(
-                "POST /v1/screen HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                "POST /v1/screen HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                 body.len()
             );
             tokio::task::spawn_blocking(move || {
@@ -169,19 +166,28 @@ mod tests {
             })
         };
         let payload = r#"{"version":1,"remove":"agent"}"#;
-        assert!(
-            post("invalid", payload)
-                .await
-                .unwrap()
-                .starts_with("HTTP/1.1 401")
-        );
-        assert!(
-            post(bridge.token(), "{}")
-                .await
-                .unwrap()
-                .starts_with("HTTP/1.1 400")
-        );
-        let pending = post(bridge.token(), payload);
+        let host = address.to_string();
+        for rejected in [
+            "example.org",
+            &format!("{host}\r\nOrigin: https://example.org"),
+        ] {
+            assert!(
+                post(rejected, payload)
+                    .await
+                    .unwrap()
+                    .starts_with("HTTP/1.1 403")
+            );
+        }
+        assert!(post(&host, "{}").await.unwrap().starts_with("HTTP/1.1 400"));
+        let unavailable = post(&host, payload);
+        bridge
+            .receiver
+            .recv()
+            .await
+            .unwrap()
+            .finish(Err("display not ready".into()));
+        assert!(unavailable.await.unwrap().starts_with("HTTP/1.1 503"));
+        let pending = post(&format!("localhost:{}", address.port()), payload);
         let request =
             tokio::time::timeout(std::time::Duration::from_secs(3), bridge.receiver.recv())
                 .await
@@ -190,7 +196,7 @@ mod tests {
         assert_eq!(request.document, payload.as_bytes());
         assert!(!pending.is_finished());
         assert!(
-            post(bridge.token(), payload)
+            post(&host, payload)
                 .await
                 .unwrap()
                 .starts_with("HTTP/1.1 409")

@@ -303,18 +303,27 @@ struct Studio {
 }
 
 pub fn launch() -> Result<()> {
+    let icon = image::load_from_memory(include_bytes!("../C6Studio.png"))
+        .context("load C6 Studio icon")?
+        .into_rgba8();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(egui::IconData {
+                width: icon.width(),
+                height: icon.height(),
+                rgba: icon.into_raw(),
+            })
             .with_inner_size([1020., 760.])
             .with_min_inner_size([740., 570.]),
         ..Default::default()
     };
-    let studio = Studio::new()?;
+    let mut studio = Studio::new()?;
     eframe::run_native(
         "C6 Studio",
         options,
         Box::new(move |cc| {
             studio_style::install(&cc.egui_ctx);
+            studio.start_api(&cc.egui_ctx);
             Ok(Box::new(studio))
         }),
     )
@@ -375,7 +384,7 @@ impl Studio {
             Ok(Ok(Update::Refreshed(id, list))) => {
                 self.focus = list.current.max(1);
                 self.displays.entry(id).or_default().refresh(list);
-                "Device snapshot received. Refresh again to see changes.".into()
+                "Display verified. Clock synced and active apps refreshed.".into()
             }
             Ok(Ok(Update::Applied {
                 device,
@@ -425,7 +434,7 @@ impl Studio {
                 } else if !self.selected.is_empty() {
                     "Selected display found again. Refresh to check active apps.".into()
                 } else if self.devices.len() == 1 {
-                    "One display found. Select it to enable sending.".into()
+                    "One display found. Select it to pair or verify access.".into()
                 } else {
                     format!(
                         "{} displays found. Choose one by device ID.",
@@ -438,9 +447,17 @@ impl Studio {
         self.scanning = false;
     }
 
+    fn verified(&self) -> bool {
+        self.displays.contains_key(&self.selected)
+    }
+
     fn post(&mut self, ctx: &egui::Context, request: Request) {
         if self.pending.is_some() {
             request.finish(Err("busy".into()));
+            return;
+        }
+        if !self.verified() {
+            request.finish(Err("display not ready".into()));
             return;
         }
         let device = self.selected.clone();
@@ -457,10 +474,46 @@ impl Studio {
         });
     }
 
+    fn start_api(&mut self, ctx: &egui::Context) {
+        match Bridge::start(ctx.clone()) {
+            Ok(bridge) => {
+                self.bridge = Some(bridge);
+                self.status =
+                    "Local API started. Any local app can update a verified display.".into();
+            }
+            Err(e) => self.status = format!("Local API error: {e:#}"),
+        }
+    }
+
+    fn refresh(&mut self, ctx: &egui::Context) {
+        let id = self.selected.clone();
+        self.status = if self.verified() {
+            "Reading active apps…".into()
+        } else {
+            "Verifying access… Enter the display's six-digit code in the system Bluetooth prompt if asked.".into()
+        };
+        self.run(ctx, async move {
+            Ok(Update::Refreshed(id.clone(), list_apps(&id).await?))
+        });
+    }
+
     fn local_api(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            if let Some(bridge) = &self.bridge {
-                if ui.button("Stop local API").on_hover_text("A send already in progress will finish.").clicked() {
+            if !self.selected.is_empty() && !self.verified() {
+                if ui
+                    .add_enabled(self.pending.is_none(), egui::Button::new("Pair / verify"))
+                    .clicked()
+                {
+                    self.refresh(ui.ctx());
+                }
+                ui.label("First use: enter the display code in the system Bluetooth prompt.");
+            }
+            if self.bridge.is_some() {
+                if ui
+                    .button("Stop local API")
+                    .on_hover_text("A send already in progress will finish.")
+                    .clicked()
+                {
                     self.bridge = None;
                     self.status = if self.pending.is_some() {
                         "Local API stopped. The current Bluetooth operation will finish.".into()
@@ -470,26 +523,13 @@ impl Studio {
                     return;
                 }
                 ui.monospace(URL);
-                if ui.button("Copy token").clicked() {
-                    ui.ctx().copy_text(bridge.token().to_owned());
-                    self.status = "Token copied. Share it only with trusted local apps.".into();
-                }
-                ui.label(format!("Locked to {}", self.selected));
-            } else if ui
-                .add_enabled(
-                    self.pending.is_none() && !self.selected.is_empty(),
-                    egui::Button::new("Start local API"),
-                )
-                .on_hover_text("Allow local apps with the token to send and remove screens on the selected display.")
-                .clicked()
-            {
-                match Bridge::start(ui.ctx().clone()) {
-                    Ok(bridge) => {
-                        self.bridge = Some(bridge);
-                        self.status = "Local API ready. Only share the token with trusted apps.".into();
-                    }
-                    Err(e) => self.status = format!("Local API error: {e:#}"),
-                }
+                ui.label(if self.verified() {
+                    "Open to all local apps"
+                } else {
+                    "Waiting for verified display"
+                });
+            } else if ui.button("Start local API").clicked() {
+                self.start_api(ui.ctx());
             }
         });
     }
@@ -530,7 +570,8 @@ impl Studio {
                                     self.editing = false;
                                 }
                                 self.status =
-                                    "Display selected. Refresh to check active apps.".into();
+                                    "Display selected. Verify access or refresh active apps."
+                                        .into();
                             }
                         }
                     })
@@ -587,16 +628,16 @@ impl Studio {
                     .inner_margin(14)
                     .show(ui, |ui| {
                         ui.spacing_mut().interact_size.y = 32.;
-                        let controls = ui.add_enabled_ui(
-                            self.pending.is_none() && self.bridge.is_none(),
-                            |ui| self.connection(ui),
-                        );
+                        let controls =
+                            ui.add_enabled_ui(self.pending.is_none(), |ui| self.connection(ui));
                         self.local_api(ui);
                         ui.horizontal_wrapped(|ui| {
                             if self.pending.is_some() {
                                 ui.spinner();
                             } else if self.selected.is_empty() {
                                 studio_style::chip(ui, "Offline");
+                            } else if self.verified() {
+                                studio_style::chip(ui, "Verified");
                             } else {
                                 studio_style::chip(ui, "Selected");
                             }
@@ -702,12 +743,7 @@ impl Studio {
             }
         });
         if refresh {
-            let id = self.selected.clone();
-            self.status = "Reading active apps…".into();
-            self.run(ui.ctx(), async move {
-                let list = list_apps(&id).await?;
-                Ok(Update::Refreshed(id, list))
-            });
+            self.refresh(ui.ctx());
         } else if let Some(name) = remove {
             let id = self.selected.clone();
             self.status = format!("Removing {name}…");
@@ -1092,6 +1128,21 @@ mod tests {
         studio.pending = Some(rx);
         tx.send(result).unwrap();
         studio.poll();
+    }
+
+    #[test]
+    fn api_requires_confirmed_access_to_the_selected_display() {
+        let mut studio = Studio::new().unwrap();
+        studio.selected = "A".into();
+        complete(&mut studio, Err(anyhow::anyhow!("pairing cancelled")));
+        assert!(!studio.verified());
+        complete(
+            &mut studio,
+            Ok(Update::Refreshed("A".into(), AppList::default())),
+        );
+        assert!(studio.verified());
+        studio.selected = "B".into();
+        assert!(!studio.verified());
     }
 
     #[test]

@@ -38,13 +38,10 @@ if (print) {
   process.exit(0);
 }
 
-const token = process.env.C6_STUDIO_TOKEN;
-if (!token || /[\r\n]/.test(token)) throw new Error('Configure C6_STUDIO_TOKEN privately.');
 const req = request('http://127.0.0.1:47832/v1/screen', {
   method: 'POST',
   agent: false,
   headers: {
-    Authorization: `Bearer ${token}`,
     'Content-Type': 'application/json',
     'Content-Length': Buffer.byteLength(body),
   },
