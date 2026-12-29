@@ -18,6 +18,7 @@
 namespace {
 struct Screen {
     remote_ui::Document document{};
+    uint64_t expires{};
     lv_obj_t *object{};
     lv_timer_t *timer{};
     uint32_t motion_start{};
@@ -25,8 +26,9 @@ struct Screen {
     uint32_t motion_sample{};
     bool failed{};
 };
-Screen screens[4], pairing;
-unsigned current = navigation::ready, remote_slot = navigation::ready;
+Screen screens[navigation::count + 1], pairing;
+navigation::Order order;
+unsigned current = navigation::ready;
 bool pairing_visible;
 
 bool fill(lv_layer_t *layer, const lv_area_t &area, lv_color_t color,
@@ -57,12 +59,48 @@ const lv_font_t *font(uint16_t size) {
         default: return &lv_font_montserrat_16;
     }
 }
+uint32_t clock_seconds = 86400;
+void draw_clock(lv_layer_t *layer, Screen &s) {
+    const auto bar = [&](int x, int y, int width, int height, uint32_t color) {
+        const lv_area_t area{x, y, x + width - 1, y + height - 1};
+        const auto &clip = layer->_clip_area;
+        if (area.x2 < clip.x1 || area.x1 > clip.x2 || area.y2 < clip.y1 || area.y1 > clip.y2) return;
+        if (!fill(layer, area, lv_color_hex(color), std::min(width, height) / 2)) s.failed = true;
+    };
+    // Seven segments clockwise from the top, with the middle bar last.
+    constexpr uint8_t masks[]{0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
+    constexpr int segments[][4] = {
+        {9,0,58,14}, {62,10,14,56}, {62,78,14,56}, {9,130,58,14},
+        {0,78,14,56}, {0,10,14,56}, {9,65,58,14}
+    };
+    const unsigned hours = clock_seconds / 3600, minutes = clock_seconds / 60 % 60;
+    const unsigned digits[]{hours / 10, hours % 10, minutes / 10, minutes % 10};
+    constexpr int x[]{44, 136, 268, 360};
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 7; ++j) {
+            if (!(masks[digits[i]] & (1 << j))) continue;
+            const auto &r = segments[j];
+            bar(x[i] + r[0], 148 + r[1], r[2], r[3], i < 2 ? 0xf2f5ed : 0xd6ed87);
+        }
+    }
+    const auto colon = clock_seconds % 2 ? 0x59664b : 0xf2f5ed;
+    bar(232, 188, 16, 16, colon);
+    bar(232, 236, 16, 16, colon);
+    for (unsigned i = 0; i < 12; ++i) {
+        const unsigned step = clock_seconds % 60 / 5;
+        bar(62 + i * 30, 342, 26, 6, i == step ? 0xd6ed87 : i < step ? 0x81945c : 0x354238);
+    }
+}
 void draw(lv_event_t *event) {
     auto &s = *static_cast<Screen *>(lv_event_get_user_data(event));
     lv_layer_t *layer = lv_event_get_layer(event);
     const lv_area_t full{0, 0, 479, 479};
     // Anchor the gradient to the entire screen, even on a pulse-only redraw.
     if (!fill(layer, full, lv_color_hex(s.document.background), 0, 0, s.document.background_end)) s.failed = true;
+    if (&s == &screens[navigation::clock] && clock_seconds < 86400) {
+        draw_clock(layer, s);
+        return;
+    }
     for (size_t i = 0; i < s.document.count; ++i) {
         const auto &w = s.document.widgets[i];
         lv_area_t area{w.x, w.y, w.x + w.width - 1, w.y + w.height - 1};
@@ -121,29 +159,32 @@ void animate(lv_timer_t *timer) {
 }
 constexpr uint32_t day = 86400;
 std::atomic<uint32_t> clock_offset{day};
-uint32_t monotonic_seconds() {
+uint64_t monotonic_ms() {
 #ifdef REMOTE_UI_NATIVE_TEST
-    return lv_tick_get() / 1000;
+    return lv_tick_get();
 #else
-    return esp_timer_get_time() / 1000000;
+    return esp_timer_get_time() / 1000;
 #endif
 }
+uint32_t monotonic_seconds() { return monotonic_ms() / 1000; }
 void update_clock() {
     const auto offset = clock_offset.load();
     if (offset == day) return;
     auto &s = screens[navigation::clock];
-    auto &time = s.document.widgets[1];
     const unsigned seconds = (monotonic_seconds() % day + offset) % day;
-    char value[6];
-    std::snprintf(value, sizeof(value), "%02u:%02u", seconds / 3600, seconds / 60 % 60);
-    if (!std::strcmp(time.text, value)) return;
-    std::strcpy(time.text, value);
-    if (s.document.count == 3) {
-        s.document.count = 2;
+    if (seconds == clock_seconds) return;
+    const auto previous = clock_seconds;
+    clock_seconds = seconds;
+    if (previous / 60 != seconds / 60) {
         lv_obj_invalidate(s.object);
+        return;
     }
-    const lv_area_t area{time.x, time.y, time.x + time.width - 1, time.y + time.height - 1};
-    lv_obj_invalidate_area(s.object, &area);
+    const lv_area_t colon{232, 188, 247, 251};
+    lv_obj_invalidate_area(s.object, &colon);
+    if (previous / 5 != seconds / 5) {
+        const lv_area_t ticks{62, 342, 417, 347};
+        lv_obj_invalidate_area(s.object, &ticks);
+    }
 }
 void pause_current() {
     auto &s = screens[current];
@@ -157,15 +198,38 @@ void show_current() {
     if (current == navigation::clock) update_clock();
     if (s.timer) lv_timer_resume(s.timer);
 }
+void release(Screen &s) {
+    stop_motion(s);
+    lv_obj_delete(s.object);
+    s.object = nullptr;
+}
+void remove_slot(unsigned slot) {
+    const unsigned old = order.slots[slot];
+    order.forget(slot);
+    if (current == old) {
+        current = order.slots[order.active()];
+        if (!pairing_visible) show_current();
+    }
+    release(screens[old]);
+}
+void expire_apps() {
+    const auto now = monotonic_ms();
+    for (unsigned slot = navigation::named; slot < navigation::count; ++slot) {
+        const unsigned index = order.slots[slot];
+        if (index != navigation::vacant && screens[index].expires && screens[index].expires <= now)
+            remove_slot(slot);
+    }
+}
 void swipe_app(lv_event_t *event) {
     if (pairing_visible || lv_event_get_current_target(event) != screens[current].object) return;
     auto *input = lv_indev_active();
     if (!input) return;
-    const unsigned next = navigation::destination(current, remote_slot, lv_indev_get_gesture_dir(input));
-    if (next == current) return;
+    const unsigned next = order.destination(lv_indev_get_gesture_dir(input));
+    if (next == order.active()) return;
     lv_indev_wait_release(input);
     pause_current();
-    current = next;
+    order.focus(next);
+    current = order.slots[next];
     show_current();
 }
 bool prepare(Screen &s) {
@@ -217,13 +281,19 @@ void waiting(remote_ui::Document &d) {
     d.background = 0x151a17;
     auto &marker = d.widgets[d.count++];
     marker.kind = remote_ui::Kind::rect;
-    marker.x = 224; marker.y = 100; marker.width = marker.height = 32;
-    marker.radius = 16; marker.color = 0xd6ed87;
+    marker.x = 232; marker.y = 88; marker.width = 16; marker.height = 56;
+    marker.radius = 8; marker.color = 0xd6ed87;
     marker.duration_ms = 2000;
-    text(d, "Ready when", 208, 40, 0xf2f5ed);
-    text(d, "you are.", 268, 40, 0xf2f5ed);
-    text(d, "Connect over Bluetooth", 354, 16, 0xb9c2b3);
-    text(d, "C6-Remote-UI", 380, 16, 0xb9c2b3);
+    marker.color_end = 0x628656;
+    for (int x : {204, 260}) {
+        auto &side = d.widgets[d.count++];
+        side.kind = remote_ui::Kind::rect;
+        side.x = x; side.y = 100; side.width = 16; side.height = 32;
+        side.radius = 8; side.color = 0x98bc73;
+    }
+    text(d, "Ready when", 196, 48, 0xf2f5ed);
+    text(d, "you are.", 256, 48, 0xd6ed87);
+    text(d, "C6-Remote-UI", 366, 20, 0xb9c2b3);
 }
 struct Capture {
     uint32_t id{}, start{};
@@ -284,8 +354,20 @@ void capture_tile(lv_event_t *event) {
 }
 }
 bool display_sync_clock(uint32_t seconds_since_midnight) {
-    if (seconds_since_midnight >= day) return false;
+    if (seconds_since_midnight >= day || esp_lv_adapter_lock(-1) != ESP_OK) return false;
     clock_offset.store((seconds_since_midnight + day - monotonic_seconds() % day) % day);
+    if (order.home == navigation::ready) {
+        order.home = navigation::clock;
+        order.forget(navigation::ready);
+        if (current == navigation::ready) {
+            if (!pairing_visible) pause_current();
+            order.focus(navigation::clock);
+            current = navigation::clock;
+            if (!pairing_visible) show_current();
+        }
+    }
+    if (current == navigation::clock && !pairing_visible) update_clock();
+    esp_lv_adapter_unlock();
     return true;
 }
 bool display_start() {
@@ -300,7 +382,7 @@ bool display_start() {
         esp_lv_adapter_unlock(); return false;
     }
     clock.timer = lv_timer_create([](lv_timer_t *) { update_clock(); }, 1000, nullptr);
-    const bool ready = clock.timer != nullptr;
+    const bool ready = clock.timer && lv_timer_create([](lv_timer_t *) { expire_apps(); }, 100, nullptr);
     if (ready) {
         lv_timer_pause(clock.timer);
         lv_obj_t *boot = lv_screen_active();
@@ -312,43 +394,100 @@ bool display_start() {
     esp_lv_adapter_unlock();
     return success;
 }
-bool display_apply(const remote_ui::Document &document) {
-    if (esp_lv_adapter_lock(-1) != ESP_OK) return false;
-    const unsigned next = remote_slot == navigation::ready ? 0 : remote_slot ^ 1;
+bool display_list(unsigned index, remote_ui::AppReply &reply) {
+    if (index >= remote_ui::app_slots || esp_lv_adapter_lock(-1) != ESP_OK) return false;
+    expire_apps();
+    reply[7] = (order.active() << 3) | (order.slots[navigation::legacy] != navigation::vacant ? 4 : 0);
+    const auto physical = order.slots[navigation::named + index];
+    if (physical != navigation::vacant) {
+        const auto &app = screens[physical].document.app;
+        reply[7] |= static_cast<uint8_t>(app.lifetime);
+        std::memcpy(reply.data() + 8, app.id, 12);
+    }
+    esp_lv_adapter_unlock();
+    return true;
+}
+static remote_ui::Error update_locked(const remote_ui::Document &document, const char *json,
+                                      size_t length, SaveApp save, unsigned restore) {
+    using namespace remote_ui;
+    if (pairing_visible) return Error::render;
+    expire_apps();
+    const auto &app = document.app;
+    const bool restoring = restore < app_slots;
+    unsigned slot = navigation::legacy;
+    if (app.id[0]) {
+        // A failed restore can leave persistent IDs invisible to the slot lookup.
+        if (!restoring && !save) return Error::render;
+        slot = navigation::vacant;
+        for (unsigned i = navigation::named; i < navigation::count; ++i) {
+            const auto physical = order.slots[i];
+            if (physical == navigation::vacant) {
+                if (slot == navigation::vacant) slot = i;
+            } else if (!std::strcmp(app.id, screens[physical].document.app.id)) {
+                if (restoring) return Error::schema;
+                slot = i;
+                break;
+            }
+        }
+        if (restoring) slot = navigation::named + restore;
+        if (slot == navigation::vacant) return app.removal() ? Error::ok : Error::limit;
+    }
+    const unsigned old = order.slots[slot];
+    const bool persisted = old != navigation::vacant &&
+        screens[old].document.app.lifetime == Lifetime::persistent;
+    const auto persist = [&] {
+        if (restoring) return Error::ok;
+        if (app.lifetime == Lifetime::persistent)
+            return save ? save(slot - navigation::named, json, length) : Error::render;
+        if (persisted) return save ? save(slot - navigation::named, nullptr, 0) : Error::render;
+        return Error::ok;
+    };
+    if (app.removal()) {
+        const auto result = persist();
+        if (result == Error::ok && old != navigation::vacant) remove_slot(slot);
+        return result;
+    }
+    unsigned next = navigation::legacy;
+    while (next <= navigation::count && screens[next].object) ++next;
+    if (next > navigation::count) return Error::limit;
     Screen &candidate = screens[next];
     candidate.document = document;
+    candidate.motion_sample = 0;
+    candidate.expires = 0;
     // Keep headroom for transient draw tasks and font rasterization, not a framebuffer.
     lv_mem_monitor_t memory{};
     lv_mem_monitor(&memory);
-    bool success = !pairing_visible && memory.free_biggest_size >= 32768 && prepare(candidate);
-    if (success) {
+    if (memory.free_biggest_size < 32768 || !prepare(candidate)) return Error::render;
+    if (!restoring) {
         lv_screen_load(candidate.object);
         lv_refr_now(nullptr);
-        success = !candidate.failed;
-        if (success) {
-            pause_current();
-            if (remote_slot != navigation::ready) {
-                auto &old = screens[remote_slot];
-                stop_motion(old);
-                lv_obj_delete(old.object);
-                old.object = nullptr;
-            }
-            current = remote_slot = next;
-            if (candidate.timer) {
-                candidate.motion_start = lv_tick_get();
-                lv_timer_resume(candidate.timer);
-            }
-        } else {
+        const auto result = candidate.failed ? Error::render : persist();
+        if (result != Error::ok) {
             lv_screen_load(screens[current].object);
             lv_refr_now(nullptr);
+            release(candidate);
+            return result;
         }
+        pause_current();
+        order.focus(slot);
+        current = next;
+        if (app.lifetime == Lifetime::timed) candidate.expires = monotonic_ms() + app.seconds * 1000ULL;
+        candidate.motion_start = lv_tick_get();
+        if (candidate.timer) lv_timer_resume(candidate.timer);
     }
-    if (!success && candidate.object) {
-        stop_motion(candidate);
-        lv_obj_delete(candidate.object); candidate.object = nullptr;
-    }
+    order.slots[slot] = next;
+    if (old != navigation::vacant) release(screens[old]);
+    return Error::ok;
+}
+remote_ui::Error display_update(const remote_ui::Document &document, const char *json, size_t length,
+                                SaveApp save, unsigned restore) {
+    if (esp_lv_adapter_lock(-1) != ESP_OK) return remote_ui::Error::render;
+    const auto result = update_locked(document, json, length, save, restore);
     esp_lv_adapter_unlock();
-    return success;
+    return result;
+}
+bool display_apply(const remote_ui::Document &document) {
+    return display_update(document, nullptr, 0, nullptr) == remote_ui::Error::ok;
 }
 bool display_passkey(uint32_t passkey) {
     if (esp_lv_adapter_lock(-1) != ESP_OK) return false;

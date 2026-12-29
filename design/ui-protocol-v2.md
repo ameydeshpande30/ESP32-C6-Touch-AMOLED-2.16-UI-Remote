@@ -17,9 +17,9 @@ LVGL 9.6.1 and Waveshare Boards 0.4.1.
 | Delivery | Authenticated passkey pairing; one bonded laptop; framed BLE | Same security, ownership and binary transport |
 | Update | Full-screen replacement; application acknowledgement | Full-screen replacement only; acknowledgement after successful render |
 | Composition | Absolute `text`, `rect`, `progress`; 24 widgets | Nested `column`, `row`, `text`, `spacer`, `rect`, `progress`; **24 total nodes including containers** |
-| Text | Fixed Montserrat 16; single-line ASCII | Selectable prebuilt sizes; bounded multiline ASCII |
-| Input | No touch events | No touch events, actions, links or event channel |
-| Motion | None | Static by default; optional finite presets or explicitly opted-in continuous small-region pulse |
+| Text | Montserrat 12/16/20/24/32/40/48 (default 16); single-line ASCII | Selectable prebuilt sizes; bounded multiline ASCII |
+| Input | Local swipe navigation; no remote touch events | No touch events, actions, links or event channel |
+| Motion | Up to two pulsing rectangles; 128 × 128 finite or 64 × 64 continuous | Static by default; optional finite presets or explicitly opted-in continuous small-region pulse |
 | Limits | 8192 bytes; 8 JSON nesting levels | 8192 bytes; 24 nodes; 4 node levels; 8 JSON nesting levels |
 | Evidence | Native/host tests pass; sample applied twice; reported free heap 172844 / minimum 170524 bytes | No v2 implementation, resource qualification or on-device visual test |
 
@@ -233,7 +233,7 @@ clock is conditional on a trustworthy time source; see the time-authority note
 below. Nothing in this design establishes new v1 firmware capability.
 
 The HTML preview animates a ready light beside the stationary waiting message,
-a small activity bar during progress and a brief footer rise on completion.
+a small activity bar during progress and a single icon pulse on completion.
 It uses system fonts; it is a visual approximation,
 not a pixel-exact font/layout oracle or evidence of v2 running on hardware.
 
@@ -261,7 +261,8 @@ without calibrating the monitor.
 
 ### Waiting clock: time authority is a separate capability
 
-The current proposed contract carries display text, not time synchronization,
+The v1 sender already syncs laptop-local time for the firmware's own clock
+before screen transfers. The proposed v2 document carries display text, not time synchronization,
 an RTC setting or an executable clock binding. A future host may deliberately
 render a timestamp as ordinary text from a known authority, but it is a static
 snapshot and must not be presented as a live clock. A usable waiting clock

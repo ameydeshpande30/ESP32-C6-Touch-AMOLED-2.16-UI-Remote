@@ -51,6 +51,27 @@ Status upload(Transfer &t, Application &app, uint32_t id, const std::string &jso
 }
 void schema_tests() {
     assert(valid(empty));
+    const auto named = replace(empty, "[]", R"([],"app":{"id":"a-b_12345678","lifetime":"timed","seconds":86400})");
+    Document app;
+    assert(parse_document(named.data(), named.size(), app));
+    assert(app.app.lifetime == Lifetime::timed && app.app.seconds == 86400);
+    for (const auto *value : {"0", "86401", "1.0", "null", "\"5\"", "true"})
+        assert(!valid(replace(named, "86400", value)));
+    const auto no_seconds = replace(named, ",\"seconds\":86400", "");
+    assert(!valid(no_seconds));
+    for (const auto *life : {"persistent", "activity"}) {
+        assert(valid(replace(no_seconds, "timed", life)));
+        assert(!valid(replace(named, "timed", life)));
+    }
+    assert(!valid(replace(named, "86400", "1,\"seconds\":1")));
+    assert(!valid(replace(named, "timed", "forever")));
+    const std::string remove = R"({"version":1,"remove":"agent"})";
+    assert(parse_document(remove.data(), remove.size(), app) && app.app.removal());
+    for (const auto *bad : {"", "1", "A", "a!", "_a", "a123456789012", "a\\u00e9"}) {
+        assert(!valid(replace(remove, "agent", bad)));
+        assert(!valid(replace(named, "a-b_12345678", bad)));
+    }
+    assert(!valid(replace(empty, "[]", R"([],"remove":"agent")")));
     const auto gradient = replace(empty, "[]", R"([],"background_end":"#Aa0012")");
     assert(valid(gradient));
     assert(!valid(replace(gradient, "\"#Aa0012\"", "null")));
@@ -115,6 +136,20 @@ void schema_tests() {
 }
 void transfer_tests() {
     Transfer t; Application app;
+    auto list = [&](const std::vector<uint8_t> &f) {
+        return t.frame(f.data(), f.size(), 0, apply, &app, nullptr,
+                       [](unsigned index, AppReply &bytes) { bytes[7] = 3; return index == 3; });
+    };
+    assert(list(frame(6, 0x12345678, 3)).state == State::applied);
+    assert((t.reply() == AppReply{1, 6, 0x78, 0x56, 0x34, 0x12, 3, 3}));
+    t.disconnect();
+    assert(!t.reply());
+    assert(list(frame(6, 1, 4)).error == Error::malformed);
+    assert(list(frame(6, 1, 3, "x")).error == Error::malformed);
+    assert(list(frame(6, 1, 3)).state == State::applied);
+    assert(send(t, app, frame(1, 1, 1)).state == State::receiving && !t.reply());
+    assert(list(frame(6, 2, 3)).error == Error::busy);
+    assert(send(t, app, frame(4, 1, 0)).error == Error::cancelled);
     uint8_t clock[] = {1, 5, 42, 0, 0, 0, 0x9f, 5, 59};
     auto sync = [&] {
         return t.frame(clock, sizeof(clock), 0, apply, &app,

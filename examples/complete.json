@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "background": "#D6ED87",
+  "widgets": [
+    {"type":"rect","x":208,"y":132,"width":64,"height":64,"radius":32,"color":"#1E301B","motion":{"preset":"pulse","duration_ms":1400,"repeat":1,"color_end":"#497639"}},
+    {"type":"rect","x":232,"y":156,"width":16,"height":16,"radius":8,"color":"#D6ED87"},
+    {"type":"text","x":24,"y":241,"width":432,"height":52,"font_size":48,"align":"center","text":"ALL DONE","color":"#1E301B"},
+    {"type":"text","x":24,"y":324,"width":432,"height":27,"font_size":24,"align":"center","text":"Build complete","color":"#26421F"}
+  ]
+}

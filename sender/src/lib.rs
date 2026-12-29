@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[cfg(feature = "desktop")]
@@ -16,10 +16,121 @@ const CHUNK: usize = 12;
 #[serde(deny_unknown_fields)]
 struct Screen {
     version: u8,
+    #[serde(default, deserialize_with = "present")]
+    app: Option<AppSpec>,
     background: String,
     #[serde(default, deserialize_with = "present")]
     background_end: Option<String>,
     widgets: Vec<Widget>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Lifetime {
+    Persistent,
+    Timed,
+    Activity,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppSpec {
+    pub id: String,
+    pub lifetime: Lifetime,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub seconds: Option<u32>,
+}
+
+fn check_id(id: &str) -> Result<()> {
+    ensure!(
+        id.len() <= 12
+            && id.starts_with(|c: char| c.is_ascii_lowercase())
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-')),
+        "app ID must match [a-z][a-z0-9_-]{{0,11}}"
+    );
+    Ok(())
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppList {
+    pub legacy: bool,
+    pub current: usize,
+    pub slots: [Option<(String, Lifetime)>; 4],
+}
+
+impl AppList {
+    pub fn record(&mut self, index: usize, id: u32, bytes: &[u8]) -> Result<()> {
+        ensure!(
+            index < self.slots.len()
+                && bytes.len() == 20
+                && bytes[..2] == [1, 6]
+                && bytes[2..6] == id.to_le_bytes()
+                && bytes[6] as usize == index,
+            "invalid app slot response"
+        );
+        let flags = bytes[7];
+        let current = usize::from(flags >> 3);
+        let legacy = flags & 4 != 0;
+        ensure!(
+            current <= 6 && (current != 2 || legacy),
+            "invalid active screen"
+        );
+        ensure!(
+            index == 0 || (self.current == current && self.legacy == legacy),
+            "display changed; refresh apps"
+        );
+        self.current = current;
+        self.legacy = legacy;
+        let name = std::str::from_utf8(&bytes[8..])?.trim_end_matches('\0');
+        if flags & 3 == 0 {
+            ensure!(
+                name.is_empty() && current != index + 3,
+                "invalid empty slot"
+            );
+            self.slots[index] = None;
+        } else {
+            check_id(name)?;
+            ensure!(
+                !self.slots[..index]
+                    .iter()
+                    .flatten()
+                    .any(|(other, _)| other == name),
+                "duplicate app in snapshot"
+            );
+            let lifetime = match flags & 3 {
+                1 => Lifetime::Persistent,
+                2 => Lifetime::Timed,
+                _ => Lifetime::Activity,
+            };
+            self.slots[index] = Some((name.into(), lifetime));
+        }
+        Ok(())
+    }
+}
+
+pub fn app_document(json: &[u8], app: &AppSpec) -> Result<Vec<u8>> {
+    parse_document(json)?;
+    let mut value: serde_json::Value = serde_json::from_slice(json)?;
+    value
+        .as_object_mut()
+        .context("expected a screen object")?
+        .insert("app".into(), serde_json::to_value(app)?);
+    let bytes = serde_json::to_vec(&value)?;
+    parse_document(&bytes)?;
+    Ok(bytes)
+}
+
+pub fn remove_document(id: &str) -> Result<Vec<u8>> {
+    check_id(id)?;
+    Ok(serde_json::to_vec(
+        &serde_json::json!({"version":1,"remove":id}),
+    )?)
 }
 
 #[derive(Deserialize)]
@@ -210,9 +321,10 @@ impl Widget {
     }
 }
 
-fn check_depth(document: &[u8]) -> Result<()> {
+fn check_structure(document: &[u8]) -> Result<()> {
     let (mut depth, mut quoted, mut escaped) = (0_u8, false, false);
-    for &byte in document {
+    let mut saw_array = false;
+    for (index, &byte) in document.iter().enumerate() {
         if quoted {
             if escaped {
                 escaped = false;
@@ -225,8 +337,17 @@ fn check_depth(document: &[u8]) -> Result<()> {
             match byte {
                 b'"' => quoted = true,
                 b'{' | b'[' => {
+                    // Serde also accepts positional structs. Only root.widgets is an array in v1.
+                    if byte == b'[' {
+                        ensure!(depth == 1 && !saw_array, "only widgets may be an array");
+                        saw_array = true;
+                    }
                     depth += 1;
                     ensure!(depth <= 8, "JSON nesting exceeds 8 levels");
+                }
+                // Unit enums otherwise accept {"variant":null} as well as strings.
+                b'n' if document[index..].starts_with(b"null") => {
+                    bail!("null is not allowed in v1")
                 }
                 b'}' | b']' => {
                     ensure!(depth > 0, "unbalanced JSON");
@@ -248,9 +369,20 @@ fn parse_document(document: &[u8]) -> Result<Screen> {
         !document.is_empty() && document.len() <= MAX_DOCUMENT,
         "document must contain 1..8192 bytes"
     );
-    check_depth(document)?;
+    check_structure(document)?;
     let screen: Screen = serde_json::from_slice(document).context("invalid screen JSON")?;
     ensure!(screen.version == 1, "unsupported screen version");
+    if let Some(app) = &screen.app {
+        check_id(&app.id)?;
+        ensure!(
+            matches!(
+                (app.lifetime, app.seconds),
+                (Lifetime::Timed, Some(1..=86400))
+                    | (Lifetime::Persistent | Lifetime::Activity, None)
+            ),
+            "only timed apps require seconds (1..86400)"
+        );
+    }
     color(&screen.background).context("background")?;
     if let Some(bottom) = &screen.background_end {
         color(bottom).context("background_end")?;
@@ -299,9 +431,30 @@ fn header(opcode: u8, id: u32, argument: u16) -> Vec<u8> {
     bytes
 }
 
+pub fn validate_update(document: &[u8]) -> Result<()> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Removal {
+        version: u8,
+        remove: String,
+    }
+    ensure!(
+        document.len() <= MAX_DOCUMENT,
+        "document exceeds 8192 bytes"
+    );
+    check_structure(document)?;
+    if let Ok(removal) = serde_json::from_slice::<Removal>(document) {
+        ensure!(removal.version == 1, "unsupported removal version");
+        check_id(&removal.remove)?;
+    } else {
+        validate_document(document)?;
+    }
+    Ok(())
+}
+
 pub fn frames(document: &[u8], id: u32) -> Result<Vec<Frame>> {
     ensure!(id != 0, "transfer ID must be nonzero");
-    validate_document(document)?;
+    validate_update(document)?;
     let length = u16::try_from(document.len())?;
     let mut frames = vec![Frame {
         bytes: header(1, id, length),
@@ -395,6 +548,53 @@ mod tests {
     use serde_json::{Value, json};
 
     const SAMPLE: &[u8] = include_bytes!("../../examples/dashboard.json");
+
+    #[test]
+    fn named_apps_validate_lifetimes_and_dismissal() {
+        let mut spec = AppSpec {
+            id: "agent-1".into(),
+            lifetime: Lifetime::Timed,
+            seconds: Some(300),
+        };
+        let document = app_document(SAMPLE, &spec).unwrap();
+        assert_eq!(parse_document(&document).unwrap().app, Some(spec.clone()));
+        assert!(frames(&remove_document(&spec.id).unwrap(), 11).is_ok());
+        for seconds in [None, Some(0), Some(86401)] {
+            spec.seconds = seconds;
+            assert!(app_document(SAMPLE, &spec).is_err());
+        }
+        for lifetime in [Lifetime::Activity, Lifetime::Persistent] {
+            spec.lifetime = lifetime;
+            spec.seconds = Some(1);
+            assert!(app_document(SAMPLE, &spec).is_err());
+            spec.seconds = None;
+            assert!(app_document(SAMPLE, &spec).is_ok());
+        }
+        for id in ["", "Agent", "1a", "too-long-name", "foo/bar"] {
+            assert!(remove_document(id).is_err());
+        }
+        assert!(frames(br#"{"version":1,"remove":"a","widgets":[]}"#, 1).is_err());
+    }
+
+    #[test]
+    fn slot_snapshot_correlates_requests_and_rejects_conflicting_state() {
+        let mut list = AppList::default();
+        let mut bytes = [0; 20];
+        bytes[..8].copy_from_slice(&[1, 6, 42, 0, 0, 0, 0, (3 << 3) | 2]);
+        bytes[8..13].copy_from_slice(b"agent");
+        assert!(list.record(0, 43, &bytes).is_err());
+        list.record(0, 42, &bytes).unwrap();
+        assert_eq!(list.slots[0], Some(("agent".into(), Lifetime::Timed)));
+        assert_eq!(list.current, 3);
+        bytes[6] = 1;
+        assert!(list.record(1, 42, &bytes).is_err());
+        bytes[8..].fill(0);
+        bytes[7] = 1 << 3;
+        assert!(list.record(1, 42, &bytes).is_err());
+        bytes[7] = 3 << 3;
+        list.record(1, 42, &bytes).unwrap();
+        assert!(list.slots[1].is_none());
+    }
 
     fn document(widget: Value) -> Vec<u8> {
         serde_json::to_vec(&json!({
@@ -559,6 +759,30 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn rejects_positional_structs_and_object_enums_before_framing() {
+        let positional = br##"[1,["a","timed",1],"#000000","#FFFFFF",[]]"##;
+        let spec = AppSpec {
+            id: "a".into(),
+            lifetime: Lifetime::Activity,
+            seconds: None,
+        };
+        assert!(app_document(positional, &spec).is_err());
+        assert!(validate_update(br#"[1,"a"]"#).is_err());
+        for raw in [
+            positional.as_slice(),
+            br##"{"version":1,"app":["a","timed",1],"background":"#000000","widgets":[]}"##,
+            br##"{"version":1,"background":"#000000","widgets":[{"type":"rect","x":0,"y":0,"width":1,"height":1,"color":"#123456","motion":["pulse",1000,1]}]}"##,
+            br##"{"version":1,"app":{"id":"a","lifetime":{"activity":null}},"background":"#000000","widgets":[]}"##,
+        ] {
+            assert!(validate_document(raw).is_err());
+            assert!(frames(raw, 1).is_err());
+        }
+        let mut widget = text();
+        widget["text"] = json!(r#"["null"]"#);
+        validate_document(&document(widget)).unwrap();
     }
 
     #[test]

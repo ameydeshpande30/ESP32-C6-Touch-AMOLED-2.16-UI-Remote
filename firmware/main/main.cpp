@@ -18,6 +18,7 @@
 #include "services/gatt/ble_svc_gatt.h"
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 extern "C" void ble_store_config_init(void);
@@ -46,18 +47,24 @@ remote_ui::Transfer transfer;
 remote_ui::Document document;
 std::atomic<uint32_t> epoch{1};
 std::atomic<uint16_t> connection{no_connection};
-std::atomic<bool> processing{false}, secure{false}, hide_pairing{false};
+std::atomic<bool> secure{false}, hide_pairing{false};
+portMUX_TYPE worker_lock = portMUX_INITIALIZER_UNLOCKED;
+bool processing;
 std::atomic<bool> clear_pending{false};
 std::atomic<bool> capture_pending{false};
 std::atomic<bool> probe_pending{false};
 uint16_t status_handle;
 uint8_t address_type;
 nvs_handle_t owner_nvs;
+nvs_handle_t app_nvs;
+bool storage_ready;
 ble_addr_t owner{};
 bool has_owner;
 bool policy_valid;
 portMUX_TYPE status_lock = portMUX_INITIALIZER_UNLOCKED;
 std::array<uint8_t, 12> latest = remote_ui::Status{}.bytes();
+std::optional<remote_ui::AppReply> app_reply;
+uint32_t reply_epoch;
 ble_npl_event clear_event;
 
 uint64_t now_ms() { return esp_timer_get_time() / 1000; }
@@ -80,6 +87,8 @@ void publish(const remote_ui::Status &status, uint32_t expected_epoch) {
     const auto bytes = status.bytes();
     portENTER_CRITICAL(&status_lock);
     latest = bytes;
+    app_reply.reset();
+    reply_epoch = expected_epoch;
     portEXIT_CRITICAL(&status_lock);
     const uint16_t handle = connection.load();
     if (!secure.load() || handle == no_connection) return;
@@ -92,9 +101,18 @@ int access(uint16_t handle, uint16_t, ble_gatt_access_ctxt *ctx, void *arg) {
     if (!secure.load() || !owner_connection(handle)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     if (arg) {
         if (ctx->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_READ_NOT_PERMITTED;
-        std::array<uint8_t, 12> bytes;
-        portENTER_CRITICAL(&status_lock); bytes = latest; portEXIT_CRITICAL(&status_lock);
-        return os_mbuf_append(ctx->om, bytes.data(), bytes.size()) ? BLE_ATT_ERR_INSUFFICIENT_RES : 0;
+        remote_ui::AppReply bytes{};
+        size_t size = latest.size();
+        portENTER_CRITICAL(&status_lock);
+        if (reply_epoch != epoch.load()) {
+            const auto idle = remote_ui::Status{}.bytes();
+            std::copy(idle.begin(), idle.end(), bytes.begin());
+        } else if (app_reply) {
+            bytes = *app_reply;
+            size = bytes.size();
+        } else std::copy(latest.begin(), latest.end(), bytes.begin());
+        portEXIT_CRITICAL(&status_lock);
+        return os_mbuf_append(ctx->om, bytes.data(), size) ? BLE_ATT_ERR_INSUFFICIENT_RES : 0;
     }
     if (ctx->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
     const size_t length = OS_MBUF_PKTLEN(ctx->om);
@@ -159,14 +177,20 @@ int gap(ble_gap_event *event, void *) {
     case BLE_GAP_EVENT_CONNECT: {
         if (event->connect.status) { advertise(); return 0; }
         const uint16_t handle = event->connect.conn_handle;
-        if (!policy_valid || clear_pending.load() || processing.load() || connection.load() != no_connection) {
+        if (!policy_valid || clear_pending.load()) {
             terminate(handle); return 0;
         }
         ble_gap_conn_desc desc{};
         if (ble_gap_conn_find(handle, &desc) || (has_owner && !same_address(owner, desc.peer_id_addr))) {
             terminate(handle); return 0;
         }
-        secure = false; connection = handle; epoch.fetch_add(1);
+        portENTER_CRITICAL(&worker_lock);
+        const bool accept = !processing && connection.load() == no_connection;
+        if (accept) {
+            secure = false; connection = handle; epoch.fetch_add(1);
+        }
+        portEXIT_CRITICAL(&worker_lock);
+        if (!accept) { terminate(handle); return 0; }
         const int rc = ble_gap_security_initiate(handle);
         if (rc && rc != BLE_HS_EALREADY) { ESP_LOGW(tag, "Cannot initiate required security: %d", rc); terminate(handle); }
         return 0;
@@ -258,34 +282,84 @@ void clear_bonds(ble_npl_event *) {
     clear_pending = false;
     if (connection.load() == no_connection) advertise();
 }
+constexpr const char *app_keys[] = {"slot0", "slot1", "slot2", "slot3"};
+static_assert(std::size(app_keys) == remote_ui::app_slots);
+remote_ui::Error save_app(unsigned slot, const char *json, size_t length) {
+    using remote_ui::Error;
+    if (!storage_ready) return Error::render;
+    esp_err_t rc;
+    if (json) {
+        nvs_stats_t stats{};
+        if (nvs_get_stats(nullptr, &stats) != ESP_OK) return Error::render;
+        // available_entries already excludes NVS GC. Keep another page for the owner/bonds
+        // and allow for the blob index and split-page chunk headers before replacing anything.
+        if (stats.available_entries < 126 + 8 + (length + 31) / 32) return Error::limit;
+        rc = nvs_set_blob(app_nvs, app_keys[slot], json, length);
+    } else {
+        rc = nvs_erase_key(app_nvs, app_keys[slot]);
+        if (rc == ESP_ERR_NVS_NOT_FOUND) rc = ESP_OK;
+    }
+    if (rc == ESP_ERR_NVS_NOT_ENOUGH_SPACE) return Error::limit;
+    if (rc == ESP_OK) rc = nvs_commit(app_nvs);
+    if (rc != ESP_OK) ESP_LOGE(tag, "App storage failed: %s", esp_err_to_name(rc));
+    return rc == ESP_OK ? Error::ok : Error::render;
+}
+void restore_apps() {
+    if (nvs_open("ui-apps", NVS_READWRITE, &app_nvs) != ESP_OK) {
+        ESP_LOGE(tag, "App store unavailable; persistence disabled");
+        return;
+    }
+    storage_ready = true;
+    for (unsigned i = 0; i < remote_ui::app_slots; ++i) {
+        size_t size = 0;
+        const auto rc = nvs_get_blob(app_nvs, app_keys[i], nullptr, &size);
+        if (rc == ESP_ERR_NVS_NOT_FOUND) continue;
+        char *json = rc == ESP_OK && size && size <= remote_ui::max_document ?
+            static_cast<char *>(std::malloc(size)) : nullptr;
+        if (!json || nvs_get_blob(app_nvs, app_keys[i], json, &size) != ESP_OK ||
+            !remote_ui::parse_document(json, size, document) ||
+            document.app.lifetime != remote_ui::Lifetime::persistent ||
+            display_update(document, json, size, nullptr, i) != remote_ui::Error::ok) {
+            ESP_LOGE(tag, "Cannot restore slot %u; retaining app store read-only", i);
+            storage_ready = false;
+        }
+        std::free(json);
+    }
+}
 remote_ui::Error apply(const char *json, size_t length, void *context) {
     const uint32_t expected_epoch = *static_cast<const uint32_t *>(context);
     if (!remote_ui::parse_document(json, length, document)) return remote_ui::Error::schema;
     if (epoch.load() != expected_epoch || !secure.load()) return remote_ui::Error::cancelled;
-    const bool rendered = display_apply(document);
-    ESP_LOGI(tag, "Apply %s; free heap=%u, minimum=%u", rendered ? "ok" : "failed",
+    const auto result = display_update(document, json, length, storage_ready ? save_app : nullptr);
+    ESP_LOGI(tag, "Apply result=%u; free heap=%u, minimum=%u", static_cast<unsigned>(result),
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
              static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT)));
-    return rendered ? remote_ui::Error::ok : remote_ui::Error::render;
+    return result;
 }
 void worker(void *) {
+    restore_apps();
     uint32_t observed = epoch.load();
     while (true) {
         Work work{};
         const bool got = xQueueReceive(queue, &work, pdMS_TO_TICKS(100)) == pdTRUE;
+        // Reserve the worker against GAP connection admission before running USB diagnostics.
+        portENTER_CRITICAL(&worker_lock);
         processing = true;
+        const bool disconnected = connection.load() == no_connection;
+        portEXIT_CRITICAL(&worker_lock);
         const uint32_t current_epoch = epoch.load();
         if (current_epoch != observed) {
             transfer.disconnect(); observed = current_epoch;
             portENTER_CRITICAL(&status_lock);
             latest = remote_ui::Status{}.bytes();
+            app_reply.reset();
             portEXIT_CRITICAL(&status_lock);
         }
         if (hide_pairing.exchange(false)) display_hide_passkey();
-        if (capture_pending.exchange(false) && !display_capture())
-            ESP_LOGW(tag, "Screen capture failed or pairing screen visible");
-        if (probe_pending.exchange(false) && !display_motion_probe())
-            ESP_LOGW(tag, "Motion probe failed or no natural flushes observed");
+        if (capture_pending.exchange(false) && (!disconnected || !display_capture()))
+            ESP_LOGW(tag, "Screen capture refused or failed; disconnect BLE before capturing");
+        if (probe_pending.exchange(false) && (!disconnected || !display_motion_probe()))
+            ESP_LOGW(tag, "Motion probe refused or failed; disconnect BLE before probing");
         if (transfer.expire(now_ms())) publish(transfer.status(), current_epoch);
         if (got && work.epoch == current_epoch) {
             if (work.kind == WorkKind::passkey) {
@@ -296,11 +370,19 @@ void worker(void *) {
                     if (rc) { ESP_LOGW(tag, "Passkey display injection failed: %d", rc); terminate(connection.load()); }
                 }
             } else if (secure.load()) {
-                const auto status = transfer.frame(work.bytes, work.length, now_ms(), apply, &work.epoch, display_sync_clock);
-                publish(status, current_epoch);
+                const auto status = transfer.frame(work.bytes, work.length, now_ms(), apply, &work.epoch,
+                                                   display_sync_clock, display_list);
+                if (transfer.reply()) {
+                    portENTER_CRITICAL(&status_lock);
+                    app_reply = transfer.reply();
+                    reply_epoch = current_epoch;
+                    portEXIT_CRITICAL(&status_lock);
+                } else publish(status, current_epoch);
             }
         }
+        portENTER_CRITICAL(&worker_lock);
         processing = false;
+        portEXIT_CRITICAL(&worker_lock);
     }
 }
 void serial_maintenance(void *) {
@@ -314,9 +396,11 @@ void serial_maintenance(void *) {
             line[size] = '\0';
             if (!overflow && !std::strcmp(line, "clear-bonds") && !clear_pending.exchange(true))
                 ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &clear_event);
-            else if (!overflow && !std::strcmp(line, "capture")) capture_pending = true;
-            else if (!overflow && !std::strcmp(line, "motion-probe")) probe_pending = true;
-            else if (size || overflow) ESP_LOGW(tag, "Maintenance command rejected; use clear-bonds or capture");
+            else if (!overflow && (!std::strcmp(line, "capture") || !std::strcmp(line, "motion-probe"))) {
+                if (connection.load() != no_connection) ESP_LOGW(tag, "Disconnect BLE before diagnostics");
+                else if (!std::strcmp(line, "capture")) capture_pending = true;
+                else probe_pending = true;
+            } else if (size || overflow) ESP_LOGW(tag, "Maintenance command rejected; use clear-bonds, capture or motion-probe");
             size = 0; overflow = false;
         } else if (size + 1 < sizeof(line)) line[size++] = static_cast<char>(c);
         else overflow = true;

@@ -25,16 +25,29 @@ bool Transfer::expire(uint64_t now) {
     return true;
 }
 void Transfer::disconnect() {
+    reply_.reset();
     if (active_id_) reject(active_id_, Error::cancelled, true);
 }
 Status Transfer::frame(const uint8_t *p, size_t n, uint64_t now, Apply apply, void *ctx,
-                       bool (*sync_clock)(uint32_t)) {
+                       bool (*sync_clock)(uint32_t), bool (*list)(unsigned, AppReply &)) {
+    reply_.reset();
     const uint32_t id = n >= 6 ? uint32_t(p[2]) | uint32_t(p[3]) << 8 |
         uint32_t(p[4]) << 16 | uint32_t(p[5]) << 24 : 0;
     if (n < 8 || n > 20 || p[0] != 1 || !id)
         return reject(id, Error::malformed, id == active_id_);
     const uint16_t arg = uint16_t(p[6]) | uint16_t(p[7]) << 8;
     const uint8_t op = p[1];
+    if (op == 6) {
+        if (active_id_) return reject(id, Error::busy, false);
+        if (n != 8 || arg >= app_slots || !list) return reject(id, Error::malformed, false);
+        AppReply bytes{1, 6};
+        put32(bytes.data() + 2, id);
+        bytes[6] = arg;
+        if (!list(arg, bytes)) return reject(id, Error::render, false);
+        reply_ = bytes;
+        status_ = {State::applied, id, Error::ok, 0};
+        return status_;
+    }
     if (op == 5) {
         if (active_id_) return reject(id, Error::busy, false);
         if (n != 9 || arg >= 1440 || p[8] >= 60 || !sync_clock)

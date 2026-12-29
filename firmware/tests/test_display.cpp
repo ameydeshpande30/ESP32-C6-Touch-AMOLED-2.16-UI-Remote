@@ -43,6 +43,17 @@ int main(int argc, char **argv) {
     display_hide_passkey();
     assert(!lv_timer_get_paused(screens[current].timer));
     test_navigation();
+    if (argc == 3 && !std::strcmp(argv[1], "--clock")) {
+        assert(display_sync_clock(14 * 3600 + 35 * 60 + 32));
+        pause_current();
+        current = navigation::clock;
+        show_current();
+        lv_refr_now(nullptr);
+        std::ofstream output(argv[2], std::ios::binary);
+        output.write(reinterpret_cast<const char *>(pixels), sizeof(pixels));
+        assert(output.good() && !screens[current].failed);
+        return 0;
+    }
     for (uint16_t size : {12,16,20,24,32,40,48})
         assert(font(size)->line_height == remote_ui::font_line_height(size));
     for (uint16_t size : {40,48}) {
@@ -127,7 +138,7 @@ int main(int argc, char **argv) {
     }
     for (size_t i = 0; i < document.count; ++i) {
         auto &w = document.widgets[i];
-        if (!w.duration_ms || w.repeat) continue;
+        if (!w.duration_ms) continue;
         auto *timer = screens[current].timer;
         assert(timer);
         const unsigned center = (w.y + w.height / 2) * 480 + w.x + w.width / 4;
@@ -144,6 +155,14 @@ int main(int argc, char **argv) {
         lv_obj_invalidate(lv_screen_active());
         lv_refr_now(nullptr);
         assert(!std::memcmp(after_pulse, pixels, sizeof(pixels)) && "partial redraw differs from full gradient");
+        if (w.repeat) {
+            lv_tick_inc(w.duration_ms * w.repeat - w.duration_ms / 2);
+            lv_timer_handler();
+            lv_refr_now(nullptr);
+            assert(!screens[current].timer && "finite pulse timer still running");
+            assert(pixels[center] == lv_color_to_u16(lv_color_hex(w.color)));
+            break;
+        }
         lv_tick_inc(w.duration_ms * 100);
         lv_timer_handler();
         assert(screens[current].timer == timer && "continuous pulse stopped");

@@ -63,12 +63,33 @@ static bool fields(const cJSON *o, const char *const *names, size_t count, size_
 static const cJSON *get(const cJSON *o, const char *key) {
     return cJSON_GetObjectItemCaseSensitive(o, key);
 }
-static bool integer(const cJSON *v, unsigned min, unsigned max, uint16_t &out) {
+template<class T>
+static bool integer(const cJSON *v, unsigned min, unsigned max, T &out) {
     if (!cJSON_IsNumber(v) || !std::isfinite(v->valuedouble) ||
         v->valuedouble < min || v->valuedouble > max ||
         std::floor(v->valuedouble) != v->valuedouble) return false;
-    out = static_cast<uint16_t>(v->valuedouble);
+    out = static_cast<T>(v->valuedouble);
     return true;
+}
+static bool app_id(const cJSON *value, App &app) {
+    if (!cJSON_IsString(value)) return false;
+    const char *id = value->valuestring;
+    if (*id < 'a' || *id > 'z' || std::strlen(id) >= sizeof(app.id) ||
+        id[std::strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789_-")]) return false;
+    std::strcpy(app.id, id);
+    return true;
+}
+static bool app_fields(const cJSON *value, App &app) {
+    const char *names[] = {"id", "lifetime", "seconds"};
+    if (!fields(value, names, 3, 2) || !app_id(get(value, "id"), app)) return false;
+    const auto *life = get(value, "lifetime");
+    if (!cJSON_IsString(life)) return false;
+    if (!std::strcmp(life->valuestring, "persistent")) app.lifetime = Lifetime::persistent;
+    else if (!std::strcmp(life->valuestring, "activity")) app.lifetime = Lifetime::activity;
+    else if (!std::strcmp(life->valuestring, "timed")) app.lifetime = Lifetime::timed;
+    else return false;
+    const auto *seconds = get(value, "seconds");
+    return app.lifetime == Lifetime::timed ? integer(seconds, 1, 86400, app.seconds) : !seconds;
 }
 static bool repetition(const cJSON *v, uint16_t &out) {
     if (cJSON_IsString(v) && !std::strcmp(v->valuestring, "until_replaced")) {
@@ -99,11 +120,17 @@ bool parse_document(const char *json, size_t n, Document &output) {
     while (end < json + n && (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')) ++end;
     Document candidate{};
     const auto validate = [&]() {
-        const char *top[] = {"version", "background", "widgets", "background_end"};
+        const char *top[] = {"version", "background", "widgets", "background_end", "app"};
         uint16_t version;
-        if (end != json + n || !fields(root, top, 4, 3) ||
-            !integer(get(root, "version"), 1, 1, version) ||
+        if (end != json + n || !integer(get(root, "version"), 1, 1, version)) return false;
+        if (const auto *remove = get(root, "remove")) {
+            const char *keys[] = {"version", "remove"};
+            return fields(root, keys, 2) && app_id(remove, candidate.app);
+        }
+        if (!fields(root, top, 5, 3) ||
             !color(get(root, "background"), candidate.background)) return false;
+        if (const auto *app = get(root, "app"))
+            if (!app_fields(app, candidate.app)) return false;
         if (const auto *bottom = get(root, "background_end"))
             if (!color(bottom, candidate.background_end.emplace())) return false;
         const cJSON *items = get(root, "widgets");

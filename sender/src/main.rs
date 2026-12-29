@@ -14,6 +14,7 @@ use btleplug::{
     },
     platform::{Adapter, Manager, Peripheral},
 };
+use c6_ui::{AppList, AppSpec, Lifetime, app_document, remove_document};
 use c6_ui::{Expected, MAX_DOCUMENT, RX, SERVICE, STATUS, Status, frames, validate_document};
 use chrono::{Local, Timelike};
 use clap::{Parser, Subcommand};
@@ -21,6 +22,8 @@ use futures_util::{Stream, StreamExt};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+#[cfg(feature = "desktop")]
+mod bridge;
 #[cfg(feature = "desktop")]
 mod desktop;
 
@@ -37,6 +40,28 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Inspect the display's active apps and current screen.
+    Apps {
+        #[arg(long)]
+        device: String,
+    },
+    /// Create or replace one named app from a screen file or stdin.
+    Show {
+        id: String,
+        file: PathBuf,
+        #[arg(long)]
+        device: String,
+        #[arg(long, value_enum, default_value = "timed")]
+        lifetime: Lifetime,
+        #[arg(long)]
+        seconds: Option<u32>,
+    },
+    /// Dismiss a named app (safe to call after timeout).
+    Done {
+        id: String,
+        #[arg(long)]
+        device: String,
+    },
     #[cfg(feature = "desktop")]
     /// Launch the graphical screen editor.
     Studio,
@@ -71,7 +96,7 @@ fn load_document(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-async fn discover() -> Result<Vec<(Adapter, Peripheral)>> {
+async fn enumerate_adapters() -> Result<Vec<Adapter>> {
     let manager = timeout(IO_TIMEOUT, Manager::new())
         .await
         .context("Bluetooth initialization timed out")?
@@ -81,16 +106,34 @@ async fn discover() -> Result<Vec<(Adapter, Peripheral)>> {
         .context("Bluetooth adapter enumeration timed out")?
         .context("enumerate Bluetooth adapters")?;
     ensure!(!adapters.is_empty(), "no Bluetooth adapter available");
+    Ok(adapters)
+}
+
+async fn discover() -> Result<Vec<(Adapter, Peripheral)>> {
+    // Each btleplug CoreBluetooth adapter starts a worker that lives until exit.
+    // Reuse the worker, but always subscribe to fresh events and scan again.
+    #[cfg(all(target_os = "macos", feature = "desktop"))]
+    let adapters = {
+        static ADAPTERS: tokio::sync::OnceCell<Vec<Adapter>> = tokio::sync::OnceCell::const_new();
+        ADAPTERS.get_or_try_init(enumerate_adapters).await?
+    };
+    #[cfg(not(all(target_os = "macos", feature = "desktop")))]
+    let adapters = enumerate_adapters().await?;
     let mut found = Vec::new();
     for adapter in adapters {
         let mut events = timeout(IO_TIMEOUT, adapter.events())
             .await
             .context("Bluetooth event subscription timed out")??;
-        // A short bounded scan avoids selecting a cached peripheral that is not advertising.
+        // WinRT filters individual packets; the name is in a separate scan response.
+        // Always require both name and UUID on the same peripheral below.
         let scan = timeout(Duration::from_secs(15), async {
             adapter
                 .start_scan(ScanFilter {
-                    services: vec![SERVICE],
+                    services: if cfg!(target_os = "windows") {
+                        vec![]
+                    } else {
+                        vec![SERVICE]
+                    },
                 })
                 .await
                 .context("start scan; check Bluetooth permissions")?;
@@ -106,8 +149,15 @@ async fn discover() -> Result<Vec<(Adapter, Peripheral)>> {
                             CentralEvent::DeviceDiscovered(id)
                             | CentralEvent::DeviceUpdated(id)
                             | CentralEvent::ServicesAdvertisement { id, .. } => {
-                                let peripheral = adapter.peripheral(&id).await?;
-                                if let Some(properties) = peripheral.properties().await?
+                                let peripheral = match adapter.peripheral(&id).await {
+                                    Err(btleplug::Error::DeviceNotFound) => continue,
+                                    result => result?,
+                                };
+                                let properties = match peripheral.properties().await {
+                                    Err(btleplug::Error::DeviceNotFound) => continue,
+                                    result => result?,
+                                };
+                                if let Some(properties) = properties
                                     && properties.services.contains(&SERVICE)
                                     && properties.local_name.as_deref() == Some("C6-Remote-UI")
                                     && !seen.iter().any(|p: &Peripheral| p.id() == id)
@@ -190,7 +240,7 @@ async fn wait_for_ack(
     .context("device application acknowledgement timed out; screen outcome may be unknown")?
 }
 
-async fn transfer(peripheral: &Peripheral, document: &[u8]) -> Result<()> {
+async fn transfer(peripheral: &Peripheral, document: Option<&[u8]>) -> Result<Option<AppList>> {
     peripheral
         .discover_services()
         .await
@@ -246,6 +296,37 @@ async fn transfer(peripheral: &Peripheral, document: &[u8]) -> Result<()> {
     )
     .await
     .context("sync display clock; use clock-enabled firmware")?;
+    let Some(document) = document else {
+        let mut apps = AppList::default();
+        for index in 0..4 {
+            let mut request = [1, 6, 0, 0, 0, 0, index, 0];
+            request[2..6].copy_from_slice(&id.to_le_bytes());
+            timeout(ACK_TIMEOUT, async {
+                peripheral
+                    .write(&rx, &request, WriteType::WithResponse)
+                    .await?;
+                loop {
+                    let reply = peripheral.read(&status).await?;
+                    if reply.get(2..6) == Some(&id.to_le_bytes()[..]) {
+                        if reply.len() == 12 {
+                            let response = Status::parse(&reply)?;
+                            bail!(
+                                "app listing failed (code {}); check firmware version",
+                                response.code
+                            );
+                        }
+                        if reply.get(6) == Some(&index) {
+                            return apps.record(index as usize, id, &reply);
+                        }
+                    }
+                    sleep(Duration::from_millis(40)).await;
+                }
+            })
+            .await
+            .context("app list timed out")??;
+        }
+        return Ok(Some(apps));
+    };
     for frame in frames(document, id)? {
         timeout(
             ACK_TIMEOUT,
@@ -256,10 +337,10 @@ async fn transfer(peripheral: &Peripheral, document: &[u8]) -> Result<()> {
         .context("write display frame")?;
         wait_for_ack(peripheral, &status, &mut notifications, frame.expected).await?;
     }
-    Ok(())
+    Ok(None)
 }
 
-async fn send(peripheral: &Peripheral, document: &[u8]) -> Result<()> {
+async fn exchange(peripheral: &Peripheral, document: Option<&[u8]>) -> Result<Option<AppList>> {
     let operation = async {
         timeout(IO_TIMEOUT, peripheral.connect())
             .await
@@ -277,14 +358,8 @@ async fn send(peripheral: &Peripheral, document: &[u8]) -> Result<()> {
     }
     .await;
     let disconnected = timeout(Duration::from_secs(10), peripheral.disconnect()).await;
-    match disconnected {
-        Ok(Ok(())) => {}
-        result => {
-            eprintln!("Warning: BLE disconnect did not finish cleanly: {result:?}");
-            if operation.is_ok() {
-                bail!("screen applied, but BLE disconnect failed; do not resend automatically");
-            }
-        }
+    if !matches!(disconnected, Ok(Ok(()))) {
+        eprintln!("Warning: BLE disconnect did not finish cleanly: {disconnected:?}");
     }
     operation
 }
@@ -297,6 +372,48 @@ async fn main() -> Result<()> {
     }
     let command = Cli::parse().command;
     let (document, requested) = match command {
+        Command::Apps { device } => {
+            let apps = list_apps(&device).await?;
+            println!(
+                "Current: {}",
+                match apps.current {
+                    0 => "Ready",
+                    1 => "Clock",
+                    2 => "Remote",
+                    n => &apps.slots[n - 3].as_ref().context("missing current app")?.0,
+                }
+            );
+            if apps.legacy {
+                println!("Remote\tlegacy");
+            }
+            for (name, lifetime) in apps.slots.iter().flatten() {
+                println!("{name}\t{lifetime:?}");
+            }
+            return Ok(());
+        }
+        Command::Show {
+            id,
+            file,
+            device,
+            lifetime,
+            seconds,
+        } => {
+            let seconds = seconds.or((lifetime == Lifetime::Timed).then_some(300));
+            let bytes = app_document(
+                &load_document(&file)?,
+                &AppSpec {
+                    id,
+                    lifetime,
+                    seconds,
+                },
+            )?;
+            (Some(bytes), Some(device))
+        }
+        Command::Done { id, device } => {
+            send_to(&device, &remove_document(&id)?).await?;
+            println!("Dismissed {id}.");
+            return Ok(());
+        }
         #[cfg(feature = "desktop")]
         Command::Studio => return desktop::launch(),
         Command::Check { file } => {
@@ -326,6 +443,17 @@ async fn main() -> Result<()> {
 }
 
 async fn send_to(requested: &str, document: &[u8]) -> Result<()> {
+    exchange_with(requested, Some(document)).await?;
+    Ok(())
+}
+
+async fn list_apps(requested: &str) -> Result<AppList> {
+    exchange_with(requested, None)
+        .await?
+        .context("missing app list")
+}
+
+async fn exchange_with(requested: &str, document: Option<&[u8]>) -> Result<Option<AppList>> {
     let devices = discover().await?;
     let matches: Vec<_> = devices
         .iter()
@@ -335,5 +463,5 @@ async fn send_to(requested: &str, document: &[u8]) -> Result<()> {
         matches.len() == 1,
         "device ID not found uniquely; run c6-ui list"
     );
-    send(&matches[0].1, document).await
+    exchange(&matches[0].1, document).await
 }

@@ -6,9 +6,11 @@ rust-version = "1.88"
 description = "Send JSON-defined screens to a Waveshare ESP32-C6 over BLE"
 
 [features]
-desktop = ["dep:eframe"]
+desktop = ["dep:eframe", "dep:image", "dep:axum", "tokio/sync", "tokio/net"]
 
 [dependencies]
+axum = { version = "0.8", optional = true, default-features = false, features = ["http1", "tokio", "json"] }
+image = { version = "0.25", optional = true, default-features = false, features = ["png"] }
 eframe = { version = "0.32", optional = true, default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 anyhow = "1"
 btleplug = "0.11"

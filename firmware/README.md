@@ -84,7 +84,7 @@ Only one connection and one persisted owner bond are allowed. Identity/IRK
 exchange supports bonded private-address reconnects. A replacement owner or
 repeat pairing is refused; store overflow never evicts an owner.
 
-The USB Serial/JTAG console accepts only the deliberate exact maintenance line:
+To reset ownership, send this maintenance line on the USB Serial/JTAG console:
 
 ```text
 clear-bonds
@@ -96,6 +96,12 @@ access therefore permits replacing the owner. NVS corruption/init failure does
 **not** automatically erase anything or enable insecure pairing.
 
 ## USB rendered-screen capture
+
+Disconnect Bluetooth before issuing `capture` or `motion-probe`. Both commands
+are refused while connected, and the device rejects incoming connections while
+the diagnostic runs, even if still visible to scanners. Wait for the end record
+before reconnecting. A refused command logs a warning rather than a capture
+record, so the capture helper may time out.
 
 The exact additional serial command `capture` requests one capture through the
 existing console reader and UI worker. It refuses to capture a visible pairing
@@ -196,15 +202,77 @@ The attention example uses solid coral `#F19689` and static
 48px `AGENT` / `NEEDS YOU` text at y=220/318. Only the 64×64 rounded
 backplate at (208,119) pulses from `#321B20` to `#2349C4` and back in
 1800 ms with `repeat:"until_replaced"`. The `#FFF5DC` stem and dot stay fixed.
-Boot and `examples/waiting.json` use the original opacity pulse on a 32×32
-lime indicator every 2000 ms. Pairing displays its static six-digit code at 48px.
-Swipe left to cycle Ready → Clock → last received screen → Ready, or right
-to reverse. The remote slot is skipped until the first send. Pairing disables
-navigation. A new screen always brings the remote slot to the front.
+Boot and `examples/waiting.json` pulse the middle bar of a three-bar green
+indicator every 2000 ms. Pairing displays its static six-digit code at 48px.
+Swipe left to cycle Ready → Clock → legacy remote → named apps in slot order,
+or right to reverse. Vacancies are skipped. Ready is onboarding only: the
+first successful authenticated clock sync removes it until reboot and shows
+Clock if Ready was visible. Clock then remains home across BLE disconnects.
+Pairing disables navigation and always stays above the app. An upload without
+`app` still replaces only the single volatile legacy screen.
 The Clock shows `--:--` before sync. Each authenticated sender syncs local
 hours and minutes plus seconds before BEGIN, then the board advances time
 using its monotonic timer. No RTC or Wi-Fi is required. Resend after reboot,
 travel or daylight-saving changes. The time is not persisted.
+
+### Named apps
+
+Add one top-level `app` object to a v1 screen, using the same BEGIN/DATA/COMMIT
+transfer, widget limits and 8192-byte total document limit. For example:
+
+```json
+{"version":1,"app":{"id":"agent","lifetime":"timed","seconds":300},"background":"#123456","widgets":[]}
+```
+
+IDs match ASCII `[a-z][a-z0-9_-]{0,11}`. Sending an existing ID replaces that
+slot (including its lifetime) and brings it forward; a new ID uses the first
+vacancy. Four named apps fit; a fifth is rejected with `limit`, never evicted.
+
+* `persistent`: restored in its slot on reboot, behind onboarding.
+* `activity`: survives disconnect, not reboot. Send removal when the activity ends.
+* `timed`: requires integer `seconds` from 1 through 86400; the other lifetimes
+  forbid `seconds`. A monotonic deadline runs offline, independently of clock
+  sync and paused motion, checked every 100 ms while LVGL is running. A new
+  upload resets the deadline. Timed apps do not survive reboot.
+
+Send `{"version":1,"remove":"agent"}` as a standalone transfer to end any
+lifetime immediately. Already absent is success. Removal or expiry of the
+visible app returns to the most recently visited surviving app, otherwise
+home. Pairing stays visible if the underlying app expires.
+
+Persistent JSON uses four bounded blob keys in NVS namespace `ui-apps`, separate
+from the owner and NimBLE namespaces. The unchanged `0x6000` (24 KiB) NVS
+partition is physically shared. Before writing a replacement, firmware checks
+`available_entries` (already excluding the GC page), leaving 126 entries for
+system/bond writes plus a blob overhead allowance. Four maximum-size documents
+cannot all persist. Capacity or fragmentation may reject a save even on
+replacement; reduce the document or remove another app. A failed save rolls
+back the display. Startup revalidates stored documents. If the app store cannot
+open or any slot fails to restore, all named uploads and removals return `render`
+until a successful restart. This avoids shadowing unreadable IDs or reporting
+them removed. Legacy uploads and navigation remain available. `clear-bonds` does
+not erase apps; remove private apps before transferring ownership.
+
+To read slots, send an authenticated eight-byte RX frame with version 1,
+opcode 6, nonzero little-endian uint32 request ID and little-endian uint16
+slot index 0..3. No payload. Poll protected status for the matching 20-byte
+reply (no notification). Bytes 0..6 are version 1, opcode 6, request ID and
+one-byte index. Byte 7: bits 0..1 vacant/persistent/timed/activity (0..3),
+bit 2 legacy present, bits 3..5 current app (0 Ready, 1 Clock, 2 legacy,
+3..6 named). Bytes 8..19 are the zero-padded ASCII ID, all zero if vacant.
+The next command replaces the reply; a new connection starts with normal
+12-byte status. Invalid or busy requests use normal rejection status.
+
+### Clock and motion
+
+The digital face uses rounded segments drawn locally; only the colon and
+five-second markers need refreshing between minute changes. To regenerate
+the desktop example after building the native display tests, from project root:
+
+```sh
+firmware/build-native/remote_ui_display_tests --clock firmware/build/clock.rgb565
+python3 firmware/tools/capture.py --from-rgb565 firmware/build/clock.rgb565 --output design/screens/clock.png
+```
 
 Send the example using the existing bonded-device command:
 
@@ -222,18 +290,19 @@ BLE callbacks enqueue eight bounded 20-byte frames. A worker handles parsing,
 10-second inactivity expiry, disconnect cleanup, epoch isolation and rendering;
 the independent console task cannot block it. Status is retained for read
 fallback; notification failures are logged and nonfatal. Disconnect retains the
-last screen; reboot shows a waiting screen. Documents are not persisted.
+last screen; reboot shows onboarding with only persistent named apps restored.
 
 No PSRAM/full framebuffer is used: a single 20-line RGB565 partial buffer is
 19,200 bytes. LVGL has a 128-KiB arena. Screen models have fixed-size storage.
-The old screen remains allocated while a candidate screen is prepared.
+Each named slot adds one fixed screen model (≤4608 bytes) and at most one
+paused motion timer when hidden. A shared extra screen stages replacements.
 Detectable allocation/draw-task failures roll back and return render error,
 not applied. Low-heap candidates are refused with 32-KiB LVGL headroom required.
 Panel/DMA failures after submission cannot be certified by application status.
 
 ## Validation boundary
 
-Verified locally with ESP-IDF 6.1.1: board generation, `idf.py build`, and
+Earlier gradient build verified locally with ESP-IDF 6.1.1: board generation, `idf.py build`, and
 `idf.py size` succeed. The gradient image is 1,763,312 bytes (`0x1ae7f0`),
 with 58% of the 4-MiB application partition free. Static DIRAM use is 266,449
 bytes, leaving 185,663 bytes before runtime allocations. Native CTest passes

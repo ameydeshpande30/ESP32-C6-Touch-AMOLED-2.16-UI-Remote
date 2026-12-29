@@ -2,10 +2,11 @@
   "version": 1,
   "background": "#151A17",
   "widgets": [
-    {"type":"rect","x":224,"y":100,"width":32,"height":32,"radius":16,"color":"#D6ED87","motion":{"preset":"pulse","duration_ms":2000,"repeat":"until_replaced"}},
-    {"type":"text","x":24,"y":208,"width":432,"height":44,"font_size":40,"align":"center","text":"Ready when","color":"#F2F5ED"},
-    {"type":"text","x":24,"y":268,"width":432,"height":44,"font_size":40,"align":"center","text":"you are.","color":"#F2F5ED"},
-    {"type":"text","x":24,"y":354,"width":432,"height":18,"font_size":16,"align":"center","text":"Connect over Bluetooth","color":"#B9C2B3"},
-    {"type":"text","x":24,"y":380,"width":432,"height":18,"font_size":16,"align":"center","text":"C6-Remote-UI","color":"#B9C2B3"}
+    {"type":"rect","x":232,"y":88,"width":16,"height":56,"radius":8,"color":"#D6ED87","motion":{"preset":"pulse","duration_ms":2000,"repeat":"until_replaced","color_end":"#628656"}},
+    {"type":"rect","x":204,"y":100,"width":16,"height":32,"radius":8,"color":"#98BC73"},
+    {"type":"rect","x":260,"y":100,"width":16,"height":32,"radius":8,"color":"#98BC73"},
+    {"type":"text","x":24,"y":196,"width":432,"height":52,"font_size":48,"align":"center","text":"Ready when","color":"#F2F5ED"},
+    {"type":"text","x":24,"y":256,"width":432,"height":52,"font_size":48,"align":"center","text":"you are.","color":"#D6ED87"},
+    {"type":"text","x":24,"y":366,"width":432,"height":22,"font_size":20,"align":"center","text":"C6-Remote-UI","color":"#B9C2B3"}
   ]
 }

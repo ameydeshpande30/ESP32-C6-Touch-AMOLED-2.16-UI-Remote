@@ -6,6 +6,15 @@
 
 namespace remote_ui {
 constexpr size_t max_document = 8192;
+constexpr unsigned app_slots = 4;
+enum class Lifetime : uint8_t { none, persistent, timed, activity };
+struct App {
+    char id[13]{};
+    Lifetime lifetime{};
+    uint32_t seconds{};
+    bool removal() const { return id[0] && lifetime == Lifetime::none; }
+};
+using AppReply = std::array<uint8_t, 20>;
 enum class Error : uint16_t {
     ok, malformed, busy, order, limit, schema, render, timeout, unauthorized, cancelled
 };
@@ -29,6 +38,7 @@ struct Widget {
     char text[129]{};
 };
 struct Document {
+    App app{};
     uint32_t background{};
     std::optional<uint32_t> background_end;
     size_t count{};
@@ -58,7 +68,9 @@ using Apply = Error (*)(const char *, size_t, void *);
 class Transfer {
 public:
     Status frame(const uint8_t *data, size_t length, uint64_t now_ms,
-                 Apply apply, void *context, bool (*sync_clock)(uint32_t) = nullptr);
+                 Apply apply, void *context, bool (*sync_clock)(uint32_t) = nullptr,
+                 bool (*list)(unsigned, AppReply &) = nullptr);
+    const std::optional<AppReply> &reply() const { return reply_; }
     bool expire(uint64_t now_ms);
     void disconnect();
     const Status &status() const { return status_; }
@@ -66,6 +78,7 @@ private:
     Status reject(uint32_t id, Error error, bool discard);
     std::array<char, max_document + 1> buffer_{};
     Status status_{};
+    std::optional<AppReply> reply_;
     uint32_t active_id_{};
     uint16_t expected_{}, received_{};
     uint64_t last_ms_{};

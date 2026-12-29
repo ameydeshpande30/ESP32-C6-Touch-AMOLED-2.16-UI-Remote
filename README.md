@@ -20,18 +20,137 @@ Xcode Command Line Tools on macOS, Visual Studio C++ Build Tools on Windows,
 or `build-essential pkg-config libdbus-1-dev` on Debian/Ubuntu with BlueZ
 and a graphical desktop.
 
+To try Studio without installing it, run this from the project root:
+
 ```sh
 cargo run --locked --release --manifest-path sender/Cargo.toml --features desktop -- studio
 ```
 
-On macOS, `sh macos/build.sh` packages the Rust binary with the Bluetooth
-permission description and opens the locally signed app. No Swift UI is needed.
+### Install on macOS and open at login
 
-**Agent needs you** opens as an editable example, not a built-in integration.
-Choose Dashboard or Ready, drop a v1 JSON file onto the window, or paste JSON
-into the editor. The preview approximates fonts; the device capture is the
-reference. Click **Scan**, select the exact display ID, then **Send screen**.
+1. Install [Rust](https://rustup.rs/) and run `xcode-select --install` if
+   Xcode Command Line Tools are not already installed.
+2. From the project root in Terminal, run `sh macos/build.sh`. This builds,
+   locally signs and opens the app. Quit that copy with **Command-Q**.
+3. Run `open macos/.build` and drag **C6 Studio.app** into **Applications**.
+   Open the installed copy and allow Bluetooth access when prompted. You can
+   review access in **System Settings → Privacy & Security → Bluetooth**.
+4. To launch automatically, open **System Settings → General → Login Items
+   & Extensions** (called **Login Items** on some versions). Under **Open at
+   Login**, click **+**, select **C6 Studio** in Applications and click **Open**.
+   To disable it, select the entry and click **−**.
+
+### Install on Windows and open at sign-in
+
+1. Install [Rust](https://rustup.rs/) with the MSVC toolchain and
+   [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/)
+   with **Desktop development with C++** and a Windows SDK. Reopen PowerShell.
+2. From the project root, build the desktop executable and copy it to a
+   per-user installation folder:
+
+   ```powershell
+   cargo build --locked --release --manifest-path sender/Cargo.toml --features desktop
+   if ($LASTEXITCODE -ne 0) { throw "C6 Studio build failed" }
+   $install = Join-Path $env:LOCALAPPDATA "Programs\C6 Studio"
+   New-Item -ItemType Directory -Force -Path $install | Out-Null
+   Copy-Item .\sender\target\release\c6-ui.exe "$install\C6 Studio.exe" -Force
+   explorer.exe $install
+   ```
+
+3. Double-click **C6 Studio.exe** to verify it opens. No arguments are needed.
+4. To launch automatically, press **Win+R**, enter `shell:startup` and press
+   **Enter**. Right-drag the installed **C6 Studio.exe** into that folder and
+   choose **Create shortcuts here**. To disable startup, delete only the shortcut.
+
+On either platform, sign out and back in to verify Studio opens once. To update,
+quit Studio and replace the installed copy at the same path. **Startup opens
+the window only**: it does not send a screen or enable the local API. Start
+the API manually and supply its new token to integrations after each restart.
+
+### Using Studio
+
+**Agent needs you** is an editable timed example, not a built-in integration.
+Browse the carousel, then choose **Edit remote screen** to customize Agent,
+Ready, Dashboard or Complete using text, color and motion controls. You can
+also drop a v1 JSON file onto the window. Refresh Active Apps to read the
+display's current selection and named apps. A snapshot is not a live subscription;
+refresh after swiping, external updates or expiry.
+Click **Scan for displays**, select the display ID, then **Send screen**.
 Opening an example never sends it automatically.
+
+### Active apps and agent hooks
+
+For the running Studio app, select your display, click **Start local API**, then
+**Copy token**. Supply it privately as `C6_STUDIO_TOKEN` to a trusted local
+agent or script. Never put it in a prompt, command argument, or committed file.
+The API is off by default, locks the selected display, and generates a new
+token on each start. **Stop local API** stops accepting new requests; a send
+already in progress may finish.
+
+The [c6-display skill](.github/skills/c6-display/SKILL.md) explains the themes
+and templates. Its [Node helper](.github/skills/c6-display/hook.mjs) runs from
+the project root with Node.js 18+. Attach each command to the corresponding
+event in your agent, not all at once:
+
+```sh
+node .github/skills/c6-display/hook.mjs build build-1       # started, progress unknown
+node .github/skills/c6-display/hook.mjs build build-1 45    # measured progress
+node .github/skills/c6-display/hook.mjs attention ask-1     # approval needed
+node .github/skills/c6-display/hook.mjs done ask-1          # approval resolved
+node .github/skills/c6-display/hook.mjs done build-1        # finished or cancelled
+node .github/skills/c6-display/hook.mjs complete result-1   # optional, success only
+```
+
+Append `--print` to inspect JSON offline without a token. Other applications
+can POST the same v1 JSON to `http://127.0.0.1:47832/v1/screen` with
+`Content-Type: application/json` and `Authorization: Bearer <token>`. Wait for
+HTTP 200 and `{"applied":true}` before submitting another update. HTTP 409
+means busy; if a request times out, refresh Active Apps before retrying.
+Use a separate ID for an alert so dismissing it does not delete the build.
+
+The ESP32 runs the screens, so swiping and expiry work even with Studio closed.
+Each integration owns a short ID (`[a-z][a-z0-9_-]{0,11}`). Reuse that ID to
+replace its screen, or use separate IDs for concurrent jobs. The ID identifies
+an app, not an access-control boundary: the bonded laptop manages all apps.
+
+| Lifetime | Use it for | When it disappears |
+| --- | --- | --- |
+| `timed` | Agent needs attention | `done`, timeout (default 300 seconds), or reboot |
+| `activity` | Build progress | `done` or reboot, not BLE disconnect |
+| `persistent` | A pinned screen | Explicit removal |
+
+There are four named slots. Persistent documents share the board's 24 KiB
+NVS partition with Bluetooth settings. Storage checks reserve space for bonds;
+four maximum-size documents will not fit. Use small pinned screens and prefer
+activity or timed updates for frequent changes to avoid flash wear.
+
+With the release binary on `PATH`, substitute the ID from `c6-ui list`.
+Connect your agent's **attention requested** hook to `show` and its **resolved,
+completed, failed and cancelled** hooks to `done`:
+
+```sh
+c6-ui show agent examples/attention.json --device DEVICE_ID --seconds 300
+c6-ui done agent --device DEVICE_ID
+```
+
+`done` removes the app as soon as the command reaches the display, even if the
+timer has not finished. If the agent crashes or the laptop is out of range,
+the device expires the alert itself. A second `show` restarts its timeout.
+The CLI does not install hooks or monitor your agent automatically. Configure
+absolute paths in hook runners, wait for each command to finish, and log failures.
+Use one ID per session if an older completion could dismiss a newer request.
+
+```sh
+c6-ui show build examples/dashboard.json --lifetime activity --device DEVICE_ID
+c6-ui apps --device DEVICE_ID
+c6-ui done build --device DEVICE_ID
+```
+
+Use `-` instead of a filename for generated JSON. `show` adds a top-level
+`"app":{"id":"agent","lifetime":"timed","seconds":300}` to a v1 screen.
+Only timed apps accept `seconds` (1–86400). `done` sends the separate command
+`{"version":1,"remove":"agent"}`. Plain `send` without `app` still uses the
+single legacy slot; it does not create a timed alert.
 
 ### Send updates from another app
 
@@ -50,7 +169,7 @@ const binary = "./sender/target/release/c6-ui" + (process.platform === "win32" ?
 const screen = require("./examples/dashboard.json");
 const progress = 85;
 screen.widgets.find(w => w.type === "progress").value = progress;
-screen.widgets.find(w => w.text?.startsWith("Build progress:")).text = `Build progress: ${progress}%`;
+screen.widgets.find(w => w.text?.endsWith("%")).text = `${progress}%`;
 const result = spawnSync(binary, ["check", "-"], {
   input: JSON.stringify(screen), encoding: "utf8"
 });
@@ -85,18 +204,22 @@ exporting it produces a static text snapshot.
 
 ### Clock and swipe navigation
 
-Swipe left on the device to cycle **Ready → Clock → last BLE screen → Ready**.
-Swipe right to reverse. From a received screen, swipe right once for the clock.
-The remote slot is skipped until a screen arrives. Pairing blocks navigation.
+Ready is the startup screen. After the first clock sync, swipe left to cycle
+**Clock → legacy screen (if present) → active named apps → Clock**.
+Swipe right to reverse. Empty slots are skipped. Pairing blocks navigation.
 The Rust sender synchronizes the laptop's local time before each screen transfer.
 The clock runs offline in 24-hour format. It shows `--:--` until synced after
 boot; resend after a timezone or daylight-saving change. No Wi-Fi or RTC setup.
 
+The clock uses ivory hours and lime minutes. The colon pulses each second;
+each segment below the time marks five seconds. The desktop thumbnail is an
+[example rendered by the firmware's LVGL draw code](design/screens/clock.png).
+
 ## Status and safety
 
 This is an initial implementation, not hardware-certified firmware. Physical
-pairing and the original dashboard have been tested on the board. Styled
-attention rendering is undergoing additional visual checks; maximum-complexity
+pairing, screen delivery, timed expiry, dismissal and persistence across reboot
+have been exercised on the board. Maximum-complexity
 RAM headroom and sustained-update stability are not established. Software tests
 alone do not establish those properties. Flashing is never automatic.
 
@@ -303,8 +426,8 @@ content away from the corners. Array order determines drawing order.
   numeric values and unsupported versions are rejected.
 - Limits are implementation bounds, **not measured hardware capacity**.
   Invalid/incomplete transfers retain the last valid screen.
-- Disconnection keeps the current screen in RAM; reboot shows the waiting
-  screen. UI documents are not saved to flash.
+- Disconnecting does not clear screens or stop timers. Only explicitly
+  persistent named apps are intended to survive reboot.
 
 There are no application touch events, images, on-device UI editor, Wi-Fi or OTA
 features. BLE is suitable for occasional status screens, not video or
@@ -373,6 +496,13 @@ Integers are little-endian. Every frame is 8..20 bytes:
 | `3` COMMIT | zero | none |
 | `4` ABORT | zero | none |
 | `5` CLOCK | local minutes since midnight, 0..1439 | one byte: seconds, 0..59 |
+| `6` LIST | slot index 0..3 | none |
+
+LIST uses a protected status **read** instead of a transfer acknowledgement.
+The 20-byte reply contains version 1, opcode 6, request ID (LE u32), slot
+index, flags, then a 12-byte zero-padded app ID. Flags bits 0–1 encode empty,
+persistent, timed or activity (0–3); bit 2 indicates a legacy screen. Bits
+3–5 identify Ready (0), Clock (1), legacy (2), or a named slot (3–6).
 
 CLOCK is a separate authenticated request before BEGIN with its own nonzero ID.
 It returns `applied` with zero received bytes and does not replace a screen.
@@ -384,7 +514,7 @@ duplicates, gaps and overflow are errors. COMMIT requires all bytes.
 An inactive transfer expires after approximately 10 seconds; disconnect also
 discards incomplete state. The sender authorizes access before BEGIN.
 
-Status is exactly 12 bytes:
+Except for the LIST reply above, status is exactly 12 bytes:
 
 | Bytes | Meaning |
 | --- | --- |
@@ -412,7 +542,8 @@ This favors portability over throughput.
 ```sh
 cargo fmt --manifest-path sender/Cargo.toml --check
 cargo test --locked --manifest-path sender/Cargo.toml
-cargo clippy --locked --manifest-path sender/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --manifest-path sender/Cargo.toml --features desktop
+cargo clippy --locked --manifest-path sender/Cargo.toml --features desktop --all-targets -- -D warnings
 ```
 
 Firmware native tests and ESP-IDF build commands are documented in

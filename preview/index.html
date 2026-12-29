@@ -233,7 +233,7 @@ NEEDS YOU</textarea>
             <label for="json-editor" class="field-label">Screen document (draft v2)</label>
             <textarea id="json-editor" spellcheck="false" maxlength="16384" aria-describedby="json-hint"></textarea>
             <button id="apply-json" class="button" type="button">Apply to preview</button>
-            <p class="json-hint" id="json-hint">Preview subset only. Draft v2 is not accepted by the current v1 firmware. Last valid preview is kept on errors.</p>
+            <p class="json-hint" id="json-hint">Preview subset only. Draft v2 is not accepted by the current v1 firmware. Apply replaces the preview; Export uses the last valid preview. Reset discards this example's edits.</p>
           </details>
         </div>
         <div class="properties-foot"><button id="reset" type="button">Reset example</button><span class="draft">PROTOCOL V2 / CONCEPT</span></div>
@@ -259,7 +259,7 @@ NEEDS YOU</textarea>
     };
     const text = (id, value, font_size, color = "$text", max_lines = 1) => ({ type: "text", id, text: value, font_size, color, max_lines });
     const column = (id, children, extra = {}) => ({ type: "column", id, children, ...extra });
-    const timeLabel = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+    const timeLabel = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     function example(kind) {
       if (kind === "waiting") {
         return {
@@ -268,20 +268,20 @@ NEEDS YOU</textarea>
           root: column("screen", [
             { type: "row", id: "ready", gap: 10, align: "center", children: [
               { type: "rect", id: "ready-light", width: 12, height: 12, radius: 6, color: "$accent", motion: { preset: "pulse", duration_ms: 2000, repeat: "until_replaced" } },
-              text("identity", "READY WHEN YOU ARE", 16, "$muted")
+              text("identity", "READY", 20, "$muted")
             ] },
             column("clock", [
               { ...text("headline", timeLabel(), 48, "$text"), align: "center" },
               { ...text("body", new Date().toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).toUpperCase(), 16, "$muted"), align: "center" }
             ], { gap: 16, align: "center" }),
-            { ...text("footer", "C6-Remote-UI / waiting for BLE", 12, "$accent"), align: "center" }
-          ], { width: 480, height: 480, padding: 40, gap: 24, align: "center", justify: "space_between", background: "$background" })
+            { ...text("footer", "C6-Remote-UI", 20, "$accent"), align: "center" }
+          ], { width: 480, height: 480, padding: 40, gap: 48, align: "center", justify: "center", background: "$background" })
         };
       }
       const content = {
         attention: { icon: "!", headline: "AGENT\nNEEDS YOU", palette: "coral" },
-        progress: { label: "NO ACTION NEEDED", icon: "/", headline: "Deep in\nfocus.", body: "Your agent is running the checks.", footer: "Sample progress: 72 percent", palette: "glacier" },
-        complete: { label: "A LITTLE GOOD NEWS", icon: "+", headline: "All done.\nAll yours.", body: "The work is ready. The checks are green.", footer: "Open the summary on your laptop", palette: "moss" }
+        progress: { label: "BUILDING", headline: "72%", palette: "glacier" },
+        complete: { headline: "ALL DONE", body: "Build complete", palette: "moss" }
       }[kind];
       const attention = kind === "attention";
       const marker = attention
@@ -289,18 +289,21 @@ NEEDS YOU</textarea>
             { type: "rect", id: "signal-stem", width: 8, height: 28, color: "#FFF5DC", radius: 3 },
             { type: "rect", id: "signal-dot", width: 8, height: 8, color: "#FFF5DC", radius: 3 }
           ], { width: 64, height: 64, gap: 6, background: "$text", radius: 16, align: "center", justify: "center", motion: { preset: "pulse", duration_ms: 1800, repeat: "until_replaced", color_end: "#2349C4" } })
-        : text("mark", content.icon, 48, "$background");
+        : column("done", [
+            { type: "rect", id: "center", width: 16, height: 16, radius: 8, color: "$background" }
+          ], { width: 64, height: 64, radius: 32, background: "$text", align: "center", justify: "center", motion: { preset: "pulse", duration_ms: 1400, repeat: 1, color_end: "#497639" } });
       return {
         version: 2,
         theme: structuredClone(palettes[content.palette]),
         root: column("screen", [
-          ...(content.label ? [text("identity", content.label, 16, "$muted")] : []),
-          column("signal", [marker], { width: 96, ...(attention ? { height: 66 } : { height: 96, background: "$text", radius: 24 }), align: "center", justify: "center" }),
+          ...(kind === "progress" ? [
+            { type: "rect", id: "activity", width: 52, height: 12, radius: 6, color: "$text", motion: { preset: "pulse", duration_ms: 1400, repeat: "until_replaced", color_end: "#387C9A" } },
+            text("identity", content.label, 32)
+          ] : [column("signal", [marker], { width: 96, height: 66, align: "center", justify: "center" })]),
           { ...text("headline", content.headline, 48, "$text", 2), align: "center", ...(attention ? { width: "fill", line_gap: 26 } : {}) },
-          ...(content.body ? [{ ...text("body", content.body, 16, "$muted", 2), align: "center" }] : []),
-          ...(kind === "progress" ? [{ type: "rect", id: "activity", width: 60, height: 8, radius: 4, color: "$accent", motion: { preset: "pulse", duration_ms: 1400, repeat: "until_replaced" } }] : []),
-          ...(content.footer ? [{ ...text("footer", content.footer, 16, "$text"), align: "center", motion: { preset: "rise", duration_ms: 320, repeat: 1 } }] : [])
-        ], { width: 480, height: 480, padding: 40, gap: attention ? 40 : 8, align: "center", justify: attention ? "center" : "space_between" })
+          ...(content.body ? [{ ...text("body", content.body, 24, "$accent", 2), align: "center" }] : []),
+          ...(kind === "progress" ? [{ type: "progress", id: "progress", width: 336, height: 14, value: 72, color: "$accent", track: "#7BABB9" }] : [])
+        ], { width: 480, height: 480, padding: 40, gap: 40, align: "center", justify: "center" })
       };
     }
     let activePreset = "attention";
@@ -310,6 +313,10 @@ NEEDS YOU</textarea>
     let runningAnimations = [];
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     const findNode = (node, id) => node.id === id ? node : (node.children || []).map((child) => findNode(child, id)).find(Boolean);
+    function findText(root, id) {
+      const node = findNode(root, id);
+      return node?.type === "text" ? node : undefined;
+    }
     const resolve = (value, theme) => value?.startsWith("$") ? theme[value.slice(1)] : value;
     const colorValid = (value) => typeof value === "string" && (/^#[0-9a-f]{6}$/i.test(value) || /^\$(background|surface|text|muted|accent)$/.test(value));
     const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -318,7 +325,7 @@ NEEDS YOU</textarea>
       require(isObject(doc) && doc.version === 2, "Use a draft version 2 screen object.");
       require(Object.keys(doc).every((key) => ["version", "theme", "root"].includes(key)), "Unknown document field.");
       require(isObject(doc.theme), "theme must be an object.");
-      require(Object.keys(doc.theme).every((key) => Object.hasOwn(palettes.coral, key)), "Unknown theme field.");
+      require(Object.keys(doc.theme).every((key) => key === "background_end" || Object.hasOwn(palettes.coral, key)), "Unknown theme field.");
       for (const key of ["background", "surface", "text", "muted", "accent", "background_end"]) {
         if (key === "background_end" && !Object.hasOwn(doc.theme, key)) continue;
         require(typeof doc.theme[key] === "string" && /^#[0-9a-f]{6}$/i.test(doc.theme[key]), `theme.${key} must be #RRGGBB.`);
@@ -328,10 +335,10 @@ NEEDS YOU</textarea>
       const ids = new Set();
       let count = 0;
       let motions = 0;
-      function walk(node, depth) {
+      function walk(node, depth, animatedParent = false) {
         require(isObject(node), "Each node must be an object.");
         require(depth <= 4 && ++count <= 24, "Limit the design to 24 nodes and 4 node levels.");
-        require(typeof node.id === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(node.id) && !ids.has(node.id), "Every node needs a unique lowercase id.");
+        require(typeof node.id === "string" && /^[a-z][a-z0-9_-]{0,31}$/.test(node.id) && !ids.has(node.id), "Every node needs a unique lowercase id.");
         ids.add(node.id);
         const common = ["id", "type"];
         const fields = {
@@ -342,24 +349,25 @@ NEEDS YOU</textarea>
           rect: ["width", "height", "color", "radius", "border_width", "border_color", "motion"],
           spacer: ["size"]
         };
-        require(Object.hasOwn(fields, node.type), `Unsupported node type: ${node.type}`);
+        require(typeof node.type === "string" && Object.hasOwn(fields, node.type), `Unsupported node type: ${node.type}`);
         require(Object.keys(node).every((key) => common.includes(key) || fields[node.type].includes(key)), `Unknown field on ${node.id}.`);
         for (const key of ["width", "height"]) if (node[key] !== undefined) require(node[key] === "fill" || (Number.isInteger(node[key]) && node[key] >= 1 && node[key] <= 480), `${node.id}.${key} must be 1..480 or fill.`);
         for (const [key, max] of [["padding", 48], ["gap", 48], ["line_gap", 48], ["radius", 32], ["border_width", 4]]) if (node[key] !== undefined) require(Number.isInteger(node[key]) && node[key] >= 0 && node[key] <= max, `Invalid ${node.id}.${key}.`);
         for (const key of ["background", "border_color", "color", "track"]) if (node[key] !== undefined) require(colorValid(node[key]), `Invalid ${node.id}.${key}.`);
         if (node.motion !== undefined) {
+          require(!animatedParent, `Nested motion on ${node.id} is not allowed.`);
           const m = node.motion;
           require(++motions <= 2 && isObject(m) && Object.keys(m).every((key) => ["preset", "duration_ms", "repeat", "color_end"].includes(key)) && ["pulse", "rise"].includes(m.preset) && Number.isInteger(m.duration_ms) && m.duration_ms >= 120 && m.duration_ms <= 2000 && ((Number.isInteger(m.repeat) && m.repeat >= 1 && m.repeat <= 3) || (m.repeat === "until_replaced" && m.preset === "pulse")), `Invalid motion on ${node.id}.`);
           if (m.color_end !== undefined) require(m.preset === "pulse" && typeof m.color_end === "string" && /^#[0-9a-f]{6}$/i.test(m.color_end) && (node.background || node.type === "rect"), `Color pulse on ${node.id} requires a fill and a #RRGGBB endpoint.`);
           if (m.repeat === "until_replaced") require(m.duration_ms >= 1000, "Continuous pulse must last at least 1000 ms.");
-          if (m.preset === "pulse") require(["rect", "row", "column"].includes(node.type) && Number.isInteger(node.width) && node.width <= 64 && Number.isInteger(node.height) && node.height <= 64, `Pulse on ${node.id} needs a non-text block at most 64 x 64.`);
+          if (m.repeat === "until_replaced") require(["rect", "row", "column"].includes(node.type), `Continuous pulse on ${node.id} needs a non-text block.`);
         }
         if (node.type === "text") {
           require(typeof node.text === "string" && node.text.length >= 1 && node.text.length <= 256 && /^[\x20-\x7e\n]*$/.test(node.text), `${node.id}.text must be 1..256 ASCII characters; newlines allowed.`);
           if (node.font_size !== undefined) require(sizes.includes(node.font_size), `Unsupported font size on ${node.id}.`);
           if (node.weight !== undefined) require([400, 600].includes(node.weight), `Unsupported weight on ${node.id}.`);
           if (node.align !== undefined) require(["left", "center", "right"].includes(node.align), `Invalid text alignment on ${node.id}.`);
-          if (node.max_lines !== undefined) require(Number.isInteger(node.max_lines) && node.max_lines >= 1 && node.max_lines <= 4, `Invalid max_lines on ${node.id}.`);
+          if (node.max_lines !== undefined) require(Number.isInteger(node.max_lines) && node.max_lines >= 1 && node.max_lines <= 8, `Invalid max_lines on ${node.id}.`);
         }
         if (node.type === "rect") require(node.height !== undefined && node.color !== undefined, `${node.id} requires height and color.`);
         if (node.type === "spacer" && node.size !== undefined) require(Number.isInteger(node.size) && node.size >= 0 && node.size <= 480, `${node.id}.size must be 0..480.`);
@@ -368,12 +376,13 @@ NEEDS YOU</textarea>
           if (node.align !== undefined) require(["start", "center", "end", "stretch"].includes(node.align), `Invalid alignment on ${node.id}.`);
           if (node.justify !== undefined) require(["start", "center", "end", "space_between"].includes(node.justify), `Invalid justification on ${node.id}.`);
           require(Array.isArray(node.children), `${node.id}.children must be an array.`);
-          node.children.forEach((child) => walk(child, depth + 1));
+          node.children.forEach((child) => walk(child, depth + 1, animatedParent || !!node.motion));
         }
       }
       walk(doc.root, 1);
       require(["row", "column"].includes(doc.root.type), "The root must be a row or column.");
       require(doc.root.width === 480 && doc.root.height === 480, "The root must be 480 x 480.");
+      require(!doc.root.motion, "The full screen exceeds motion size limits.");
       return count;
     }
     function buildNode(node, theme, parentType, inheritedColor = theme.text) {
@@ -396,6 +405,7 @@ NEEDS YOU</textarea>
       s.borderRadius = `${node.radius || 0}px`;
       if (node.border_width) s.border = `${node.border_width}px solid ${resolve(node.border_color || "$muted", theme)}`;
       if (node.type === "row" || node.type === "column") {
+        s.position = "relative";
         s.display = "flex";
         s.flexDirection = node.type === "row" ? "row" : "column";
         s.padding = `${node.padding || 0}px`;
@@ -444,10 +454,28 @@ NEEDS YOU</textarea>
       }
       return el;
     }
-    function playMotion() {
-      runningAnimations.forEach((animation) => animation.cancel());
-      runningAnimations = [];
-      if (!motionEnabled || reducedMotion.matches) return;
+    function checkMotionBounds(root, element) {
+      for (const el of element.querySelectorAll("[data-node-id]")) {
+        const node = findNode(root, el.dataset.nodeId);
+        if (!node.motion) continue;
+        const rise = node.motion.preset === "rise";
+        const width = el.offsetWidth, height = el.offsetHeight + (rise ? 8 : 0);
+        require(width <= (rise ? 416 : 64) && height <= (rise ? 136 : 64) &&
+          el.scrollWidth <= width + 1 && el.scrollHeight <= el.offsetHeight + 1, `Motion on ${node.id} exceeds its size limit.`);
+        const parent = el.parentElement;
+        const padding = parseFloat(parent.style.padding);
+        require(el.offsetTop >= padding && el.offsetLeft >= padding &&
+          el.offsetTop + height <= parent.clientHeight - padding &&
+          el.offsetLeft + width <= parent.clientWidth - padding, `Motion on ${node.id} exceeds its parent.`);
+        if (rise) for (const sibling of parent.children) {
+          if (sibling === el) continue;
+          require(el.offsetLeft + width <= sibling.offsetLeft || sibling.offsetLeft + sibling.offsetWidth <= el.offsetLeft ||
+            el.offsetTop + height <= sibling.offsetTop || sibling.offsetTop + sibling.offsetHeight <= el.offsetTop, `Rise on ${node.id} overlaps another node.`);
+        }
+      }
+    }
+    function playMotion(root = state.root) {
+      const animations = [];
       function walk(node) {
         if (node.motion) {
           const element = Array.from($("screen").querySelectorAll("[data-node-id]")).find((el) => el.dataset.nodeId === node.id);
@@ -455,24 +483,28 @@ NEEDS YOU</textarea>
           const base = element.style.backgroundColor;
           const frames = node.motion.color_end
             ? { backgroundColor: [base, node.motion.color_end, base] }
-            : pulse ? { opacity: [1, .7, 1] } : { transform: ["translateY(6px)", "translateY(0)"] };
-          runningAnimations.push(element.animate(frames, { duration: node.motion.duration_ms, iterations: node.motion.repeat === "until_replaced" ? Infinity : node.motion.repeat, easing: pulse ? "linear" : "ease-in-out" }));
+            : pulse ? { opacity: [1, .7, 1] } : { transform: ["translateY(8px)", "translateY(0)"] };
+          animations.push(element.animate(frames, { duration: node.motion.duration_ms, iterations: node.motion.repeat === "until_replaced" ? Infinity : node.motion.repeat, easing: "linear" }));
         }
         (node.children || []).forEach(walk);
       }
-      walk(state.root);
+      if (motionEnabled && !reducedMotion.matches) walk(root);
+      runningAnimations.forEach((animation) => animation.cancel());
+      runningAnimations = animations;
     }
     function showStatus(message, error = false) {
       $("preview-status").textContent = message;
       $("preview-status").dataset.error = `${error}`;
     }
+    const jsonDrafts = new Map();
+    $("json-editor").addEventListener("input", (event) => jsonDrafts.set(activePreset, event.target.value));
     function syncControls() {
-      const headline = findNode(state.root, "headline");
+      const headline = findText(state.root, "headline");
       $("headline-input").value = headline?.text || "";
       $("headline-input").disabled = !headline;
-      for (const option of $("font-target").options) option.disabled = !findNode(state.root, option.value);
-      if (!findNode(state.root, $("font-target").value)) $("font-target").value = "headline";
-      const target = findNode(state.root, $("font-target").value);
+      for (const option of $("font-target").options) option.disabled = !findText(state.root, option.value);
+      if (!findText(state.root, $("font-target").value)) $("font-target").value = "headline";
+      const target = findText(state.root, $("font-target").value);
       const size = target?.font_size || state.theme.font_size;
       $("font-size").value = Math.max(0, sizes.indexOf(size));
       $("font-size").disabled = !target;
@@ -481,43 +513,52 @@ NEEDS YOU</textarea>
       $("font-readout").replaceChildren(document.createTextNode(`${size}`), Object.assign(document.createElement("small"), { textContent: "px" }));
       $("accent").value = state.theme.background;
       $("accent-hex").textContent = state.theme.background.toUpperCase();
-      $("json-editor").value = JSON.stringify(state, null, 2);
+      const json = jsonDrafts.get(activePreset) ?? JSON.stringify(state, null, 2);
+      if ($("json-editor").value !== json) $("json-editor").value = json;
       for (const button of document.querySelectorAll(".theme")) button.setAttribute("aria-pressed", `${Object.entries(palettes[button.dataset.theme]).every(([key, value]) => state.theme[key] === value)}`);
       for (const button of document.querySelectorAll(".preset")) button.setAttribute("aria-pressed", `${button.dataset.preset === activePreset}`);
     }
-    function render(candidate = state) {
+    function render(candidate = state, { preset = activePreset, live = clockLive, discardDraft = false } = {}) {
+      const previous = $("screen").firstElementChild;
       try {
         const count = validate(candidate);
         const element = buildNode(candidate.root, candidate.theme);
-        const previous = Array.from($("screen").childNodes);
-        const previousBackground = $("screen").style.backgroundColor;
         $("screen").replaceChildren(element);
-        $("screen").style.backgroundColor = candidate.theme.background;
         const overflow = element.scrollHeight > 481 || element.scrollWidth > 481 ||
-          Array.from(element.querySelectorAll('[data-node-type="text"]')).some((node) => node.scrollHeight > node.clientHeight + 1);
-        if (overflow) {
-          $("screen").replaceChildren(...previous);
-          $("screen").style.backgroundColor = previousBackground;
-          showStatus("The design exceeds its text boxes or canvas. Reduce the font size, text or spacing. Last valid preview kept.", true);
-          return false;
-        }
-        $("screen").setAttribute("aria-label", `Example screen: ${findNode(candidate.root, "headline")?.text.replaceAll("\n", " ") || "custom design"}`);
+          Array.from(element.querySelectorAll('[data-node-type="text"]')).some((node) =>
+            node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1);
+        require(!overflow, "The design exceeds its text boxes or canvas. Reduce the font size, text or spacing.");
+        checkMotionBounds(candidate.root, element);
+        playMotion(candidate.root);
+        $("screen").style.backgroundColor = candidate.theme.background;
+        $("screen").setAttribute("aria-label", `Example screen: ${findText(candidate.root, "headline")?.text.replaceAll("\n", " ") || "custom design"}`);
         state = candidate;
+        activePreset = preset;
+        clockLive = live;
+        if (discardDraft) jsonDrafts.delete(activePreset);
         syncControls();
-        playMotion();
         const note = activePreset === "waiting" ? " / browser-local clock only; exported JSON is a static snapshot" : "";
         showStatus(`${count} nodes / ${new TextEncoder().encode(JSON.stringify(state, null, 2)).length.toLocaleString()} bytes / draft v2 preview${note}`);
         return true;
       } catch (error) {
+        if ($("screen").firstElementChild !== previous) $("screen").replaceChildren(...(previous ? [previous] : []));
         showStatus(`${error.message} Last valid preview kept.`, true);
         return false;
       }
     }
     $("headline-input").addEventListener("input", (event) => {
       const next = structuredClone(state);
-      findNode(next.root, "headline").text = event.target.value;
-      clockLive = false;
-      render(next);
+      const value = event.target.value;
+      const bar = findNode(next.root, "progress");
+      if (activePreset === "progress" && bar?.type === "progress") {
+        if (!/^(100|[1-9]?\d)%?$/.test(value)) {
+          showStatus("Enter a progress value from 0 to 100, optionally followed by %. Last valid preview kept.", true);
+          return;
+        }
+        bar.value = parseInt(value, 10);
+      }
+      findText(next.root, "headline").text = value;
+      render(next, { live: false });
     });
     $("font-target").addEventListener("change", syncControls);
     $("font-size").addEventListener("input", (event) => {
@@ -539,10 +580,9 @@ NEEDS YOU</textarea>
     const drafts = new Map();
     for (const button of presets) button.addEventListener("click", () => {
       drafts.set(activePreset, { state, clockLive });
-      activePreset = button.dataset.preset;
-      const draft = drafts.get(activePreset);
-      clockLive = draft ? draft.clockLive : activePreset === "waiting";
-      render(draft?.state ?? example(activePreset));
+      const preset = button.dataset.preset;
+      const draft = drafts.get(preset);
+      render(draft?.state ?? example(preset), { preset, live: draft?.clockLive ?? (preset === "waiting") });
     });
     const display = $("screen");
     let swipeStart = null;
@@ -562,8 +602,7 @@ NEEDS YOU</textarea>
       presets[(index + (dx < 0 ? 1 : -1) + presets.length) % presets.length].click();
     });
     $("reset").addEventListener("click", () => {
-      clockLive = activePreset === "waiting";
-      render(example(activePreset));
+      render(example(activePreset), { live: activePreset === "waiting", discardDraft: true });
     });
     $("motion-toggle").addEventListener("click", () => {
       motionEnabled = !motionEnabled;
@@ -575,7 +614,7 @@ NEEDS YOU</textarea>
       playMotion();
       if (reducedMotion.matches) showStatus("Animation is paused because reduced motion is enabled on this computer.");
     });
-    reducedMotion.addEventListener("change", playMotion);
+    reducedMotion.addEventListener("change", () => playMotion());
     $("physical-size").addEventListener("click", () => {
       const physical = $("device-stage").classList.toggle("physical-size");
       $("physical-size").setAttribute("aria-pressed", `${physical}`);
@@ -583,7 +622,7 @@ NEEDS YOU</textarea>
       $("scale-caption").textContent = physical ? "APPROX. 38.8 MM DISPLAY WIDTH" : "ENLARGED DESIGN VIEW";
     });
     $("apply-json").addEventListener("click", () => {
-      try { if (render(JSON.parse($("json-editor").value))) clockLive = false; }
+      try { render(JSON.parse($("json-editor").value), { live: false, discardDraft: true }); }
       catch (error) { showStatus(`Invalid JSON: ${error.message}. Last valid preview kept.`, true); }
     });
     $("export").addEventListener("click", () => {

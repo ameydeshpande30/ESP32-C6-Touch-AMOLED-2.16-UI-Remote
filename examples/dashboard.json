@@ -1,42 +1,33 @@
 {
   "version": 1,
-  "background": "#101820",
+  "background": "#B0D7E4",
   "widgets": [
     {
-      "type": "text",
-      "x": 40,
-      "y": 120,
-      "width": 400,
-      "height": 32,
-      "text": "Hello from Rust over BLE",
-      "color": "#FFFFFF"
-    },
-    {
       "type": "rect",
-      "x": 40,
-      "y": 168,
-      "width": 400,
-      "height": 2,
-      "color": "#36C9A5"
+      "x": 214, "y": 114, "width": 52, "height": 12, "radius": 6,
+      "color": "#173340",
+      "motion": {"preset":"pulse","duration_ms":1400,"repeat":"until_replaced","color_end":"#387C9A"}
     },
     {
       "type": "text",
-      "x": 40,
-      "y": 200,
-      "width": 400,
-      "height": 24,
-      "text": "Build progress: 72%",
-      "color": "#CED7DF"
+      "x": 24, "y": 174, "width": 432, "height": 35,
+      "font_size": 32, "align": "center",
+      "text": "BUILDING",
+      "color": "#173340"
+    },
+    {
+      "type": "text",
+      "x": 24, "y": 228, "width": 432, "height": 52,
+      "font_size": 48, "align": "center",
+      "text": "72%",
+      "color": "#173340"
     },
     {
       "type": "progress",
-      "x": 40,
-      "y": 240,
-      "width": 400,
-      "height": 28,
+      "x": 72, "y": 348, "width": 336, "height": 14,
       "value": 72,
-      "color": "#36C9A5",
-      "track": "#334455"
+      "color": "#1D485D",
+      "track": "#7BABB9"
     }
   ]
 }
