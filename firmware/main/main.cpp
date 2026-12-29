@@ -1,4 +1,6 @@
 #include "display.hpp"
+#include "pairing_key.hpp"
+#include "driver/gpio.h"
 #include "remote_ui.hpp"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
@@ -51,6 +53,7 @@ std::atomic<bool> secure{false}, hide_pairing{false};
 portMUX_TYPE worker_lock = portMUX_INITIALIZER_UNLOCKED;
 bool processing;
 std::atomic<bool> clear_pending{false};
+std::atomic<bool> setup_pending{false};
 std::atomic<bool> capture_pending{false};
 std::atomic<bool> probe_pending{false};
 uint16_t status_handle;
@@ -277,11 +280,17 @@ void clear_bonds(ble_npl_event *) {
         ESP_LOGE(tag, "Explicit bond clearing failed: BLE=%d NVS=%s", rc, esp_err_to_name(erased));
     } else {
         owner = {}; has_owner = false; policy_valid = true;
-        ESP_LOGI(tag, "Bonds cleared by serial maintenance command; first owner pairing enabled");
+        setup_pending = true;
+        ESP_LOGI(tag, "Bonds cleared; first owner pairing enabled");
     }
     clear_pending = false;
     if (connection.load() == no_connection) advertise();
 }
+void request_pairing() {
+    if (!clear_pending.exchange(true))
+        ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &clear_event);
+}
+
 constexpr const char *app_keys[] = {"slot0", "slot1", "slot2", "slot3"};
 static_assert(std::size(app_keys) == remote_ui::app_slots);
 remote_ui::Error save_app(unsigned slot, const char *json, size_t length) {
@@ -338,10 +347,20 @@ remote_ui::Error apply(const char *json, size_t length, void *context) {
 }
 void worker(void *) {
     restore_apps();
+    PairingKey key;
+    constexpr auto key_pin = GPIO_NUM_10;
+    gpio_config_t config{};
+    config.pin_bit_mask = 1ULL << key_pin;
+    config.mode = GPIO_MODE_INPUT;
+    config.pull_up_en = GPIO_PULLUP_ENABLE;
+    const auto key_rc = gpio_config(&config);
+    if (key_rc != ESP_OK) ESP_LOGE(tag, "KEY pairing disabled: %s", esp_err_to_name(key_rc));
     uint32_t observed = epoch.load();
     while (true) {
         Work work{};
         const bool got = xQueueReceive(queue, &work, pdMS_TO_TICKS(100)) == pdTRUE;
+        if (key_rc == ESP_OK && key.sample(gpio_get_level(key_pin) == 0, now_ms()))
+            request_pairing();
         // Reserve the worker against GAP connection admission before running USB diagnostics.
         portENTER_CRITICAL(&worker_lock);
         processing = true;
@@ -356,6 +375,8 @@ void worker(void *) {
             portEXIT_CRITICAL(&status_lock);
         }
         if (hide_pairing.exchange(false)) display_hide_passkey();
+        if (setup_pending.exchange(false) && !display_end_session())
+            ESP_LOGE(tag, "Could not show pairing setup");
         if (capture_pending.exchange(false) && (!disconnected || !display_capture()))
             ESP_LOGW(tag, "Screen capture refused or failed; disconnect BLE before capturing");
         if (probe_pending.exchange(false) && (!disconnected || !display_motion_probe()))
@@ -371,7 +392,7 @@ void worker(void *) {
                 }
             } else if (secure.load()) {
                 const auto status = transfer.frame(work.bytes, work.length, now_ms(), apply, &work.epoch,
-                                                   display_sync_clock, display_list);
+                                                   display_sync_clock, display_list, display_end_session);
                 if (transfer.reply()) {
                     portENTER_CRITICAL(&status_lock);
                     app_reply = transfer.reply();
@@ -394,8 +415,8 @@ void serial_maintenance(void *) {
         if (c == EOF) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
         if (c == '\n' || c == '\r') {
             line[size] = '\0';
-            if (!overflow && !std::strcmp(line, "clear-bonds") && !clear_pending.exchange(true))
-                ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &clear_event);
+            if (!overflow && !std::strcmp(line, "clear-bonds"))
+                request_pairing();
             else if (!overflow && (!std::strcmp(line, "capture") || !std::strcmp(line, "motion-probe"))) {
                 if (connection.load() != no_connection) ESP_LOGW(tag, "Disconnect BLE before diagnostics");
                 else if (!std::strcmp(line, "capture")) capture_pending = true;

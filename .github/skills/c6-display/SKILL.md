@@ -41,7 +41,7 @@ continuous, 128 finite; 1000–2000 ms per cycle).
 
 POST only to `http://127.0.0.1:47832/v1/screen` with `Content-Type: application/json`
 from a local native client. HTTP 503 can mean the user still needs to select
-the display and click **Pair / verify**. No host overrides,
+the display and click **Verify display**. No host overrides,
 redirects, proxies or broadcasts. Use a stable, unique app ID per concurrent
 activity (`[a-z][a-z0-9_-]{0,11}`); substitute it for `agent` throughout.
 Use separate IDs for overlapping activities, even in one session: if `build7`

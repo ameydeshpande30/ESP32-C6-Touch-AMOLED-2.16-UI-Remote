@@ -84,7 +84,12 @@ Only one connection and one persisted owner bond are allowed. Identity/IRK
 exchange supports bonded private-address reconnects. A replacement owner or
 repeat pairing is refused; store overflow never evicts an owner.
 
-To reset ownership, send this maintenance line on the USB Serial/JTAG console:
+To reset ownership, hold the right-hand **KEY** button (active-low GPIO10)
+for **3 seconds** while the board is running. A key held at boot is ignored
+until released. The middle PWR button remains reserved for power control.
+Anyone with physical access can reset
+ownership. Forget the old pairing on the laptop before pairing it again.
+Alternatively send this maintenance line on the USB Serial/JTAG console:
 
 ```text
 clear-bonds
@@ -203,11 +208,14 @@ The attention example uses solid coral `#F19689` and static
 backplate at (208,119) pulses from `#321B20` to `#2349C4` and back in
 1800 ms with `repeat:"until_replaced"`. The `#FFF5DC` stem and dot stay fixed.
 Boot and `examples/waiting.json` pulse the middle bar of a three-bar green
-indicator every 2000 ms. Pairing displays its static six-digit code at 48px.
+indicator every 2000 ms. The startup screen prompts users to open C6 Studio
+and scan for displays. Only an active first pairing shows a six-digit code.
 Swipe left to cycle Ready → Clock → legacy remote → named apps in slot order,
 or right to reverse. Vacancies are skipped. Ready is onboarding only: the
-first successful authenticated clock sync removes it until reboot and shows
-Clock if Ready was visible. Clock then remains home across BLE disconnects.
+first successful authenticated clock sync removes it and shows Clock if Ready
+was visible. Ordinary BLE link closure leaves the current screen alone.
+Studio's explicit Disconnect sends authenticated opcode 7 (zero argument, no
+payload) to restore Ready until the next sync. Apps and pairing are retained.
 Pairing disables navigation and always stays above the app. An upload without
 `app` still replaces only the single volatile legacy screen.
 The Clock shows `--:--` before sync. Each authenticated sender syncs local

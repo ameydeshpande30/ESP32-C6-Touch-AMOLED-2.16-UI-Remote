@@ -240,7 +240,14 @@ async fn wait_for_ack(
     .context("device application acknowledgement timed out; screen outcome may be unknown")?
 }
 
-async fn transfer(peripheral: &Peripheral, document: Option<&[u8]>) -> Result<Option<AppList>> {
+enum Operation<'a> {
+    Send(&'a [u8]),
+    List,
+    #[cfg(feature = "desktop")]
+    Disconnect,
+}
+
+async fn transfer(peripheral: &Peripheral, operation: Operation<'_>) -> Result<Option<AppList>> {
     peripheral
         .discover_services()
         .await
@@ -272,6 +279,30 @@ async fn transfer(peripheral: &Peripheral, document: Option<&[u8]>) -> Result<Op
     if id == 0 {
         id = 1;
     }
+    #[cfg(feature = "desktop")]
+    if matches!(operation, Operation::Disconnect) {
+        let mut frame = [1, 7, 0, 0, 0, 0, 0, 0];
+        frame[2..6].copy_from_slice(&id.to_le_bytes());
+        timeout(
+            ACK_TIMEOUT,
+            peripheral.write(&rx, &frame, WriteType::WithResponse),
+        )
+        .await
+        .context("disconnect command timed out")??;
+        wait_for_ack(
+            peripheral,
+            &status,
+            &mut notifications,
+            Expected {
+                id,
+                received: 0,
+                applied: true,
+            },
+        )
+        .await
+        .context("return to setup; check display firmware version")?;
+        return Ok(None);
+    }
     let clock_id = id.wrapping_add(1).max(1);
     let now = Local::now();
     let mut clock = [1, 5, 0, 0, 0, 0, 0, 0, now.second() as u8];
@@ -296,7 +327,7 @@ async fn transfer(peripheral: &Peripheral, document: Option<&[u8]>) -> Result<Op
     )
     .await
     .context("sync display clock; use clock-enabled firmware")?;
-    let Some(document) = document else {
+    let Operation::Send(document) = operation else {
         let mut apps = AppList::default();
         for index in 0..4 {
             let mut request = [1, 6, 0, 0, 0, 0, index, 0];
@@ -340,14 +371,14 @@ async fn transfer(peripheral: &Peripheral, document: Option<&[u8]>) -> Result<Op
     Ok(None)
 }
 
-async fn exchange(peripheral: &Peripheral, document: Option<&[u8]>) -> Result<Option<AppList>> {
+async fn exchange(peripheral: &Peripheral, request: Operation<'_>) -> Result<Option<AppList>> {
     let operation = async {
         timeout(IO_TIMEOUT, peripheral.connect())
             .await
             .context("BLE connection timed out")?
             .context("connect to display")?;
         tokio::select! {
-            result = timeout(Duration::from_secs(600), transfer(peripheral, document)) => {
+            result = timeout(Duration::from_secs(600), transfer(peripheral, request)) => {
                 result.context("complete transfer timed out; screen outcome may be unknown")?
             }
             signal = tokio::signal::ctrl_c() => {
@@ -443,17 +474,17 @@ async fn main() -> Result<()> {
 }
 
 async fn send_to(requested: &str, document: &[u8]) -> Result<()> {
-    exchange_with(requested, Some(document)).await?;
+    exchange_with(requested, Operation::Send(document)).await?;
     Ok(())
 }
 
 async fn list_apps(requested: &str) -> Result<AppList> {
-    exchange_with(requested, None)
+    exchange_with(requested, Operation::List)
         .await?
         .context("missing app list")
 }
 
-async fn exchange_with(requested: &str, document: Option<&[u8]>) -> Result<Option<AppList>> {
+async fn exchange_with(requested: &str, operation: Operation<'_>) -> Result<Option<AppList>> {
     let devices = discover().await?;
     let matches: Vec<_> = devices
         .iter()
@@ -463,5 +494,5 @@ async fn exchange_with(requested: &str, document: Option<&[u8]>) -> Result<Optio
         matches.len() == 1,
         "device ID not found uniquely; run c6-ui list"
     );
-    exchange(&matches[0].1, document).await
+    exchange(&matches[0].1, operation).await
 }

@@ -12,6 +12,8 @@ mod studio_style;
 use studio_style::primary;
 
 const READY: &str = include_str!("../../examples/waiting.json");
+const VERIFY_HINT: &str =
+    "Studio pairs on first use. Already paired? It just checks access and syncs the clock.";
 const CLOCK_PREVIEW: &[u8] = include_bytes!("../../design/screens/clock.png");
 const TEMPLATES: [(&str, &str); 4] = [
     ("Agent", include_str!("../../examples/attention.json")),
@@ -184,6 +186,7 @@ fn color(value: &str) -> Color32 {
 #[derive(Default)]
 struct Display {
     list: AppList,
+    verified: bool,
     refreshed: bool,
     saved: HashMap<String, Draft>,
     legacy_preview: Option<String>,
@@ -197,6 +200,7 @@ impl Display {
         self.saved
             .retain(|id, _| list.slots.iter().flatten().any(|(name, _)| name == id));
         self.list = list;
+        self.verified = true;
         self.refreshed = true;
     }
 
@@ -230,7 +234,10 @@ impl Display {
             .or_else(|| self.list.slots.iter().position(Option::is_none))
             .unwrap_or_else(|| {
                 // A full snapshot must be stale if a different ID was accepted.
-                *self = Self::default();
+                *self = Self {
+                    verified: self.verified,
+                    ..Self::default()
+                };
                 0
             });
         self.list.slots[slot] = Some((id.clone(), draft.app.lifetime));
@@ -257,6 +264,7 @@ fn order(display: Option<&Display>) -> Vec<usize> {
 
 enum Update {
     Devices(Vec<String>),
+    Disconnected,
     Refreshed(String, AppList),
     Applied {
         device: String,
@@ -298,8 +306,10 @@ struct Studio {
     pause_preview: bool,
     scanning: bool,
     status: String,
+    bluetooth_error: Option<String>,
     pending: Option<mpsc::Receiver<Result<Update>>>,
     bridge: Option<Bridge>,
+    api_error: Option<String>,
 }
 
 pub fn launch() -> Result<()> {
@@ -355,9 +365,11 @@ impl Studio {
             focus: 0,
             pause_preview: false,
             scanning: false,
-            status: "Browse offline or scan for a nearby display.".into(),
+            status: "Power on your display and keep it nearby, or create an app offline.".into(),
+            bluetooth_error: None,
             pending: None,
             bridge: None,
+            api_error: None,
         })
     }
 
@@ -377,20 +389,41 @@ impl Studio {
 
     fn poll(&mut self) {
         let Some(rx) = &self.pending else { return };
-        self.status = match rx.try_recv() {
+        let result = match rx.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => "Bluetooth task stopped unexpectedly.".into(),
-            Ok(Err(e)) => format!("Bluetooth error: {e:#}"),
-            Ok(Ok(Update::Refreshed(id, list))) => {
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err(anyhow::anyhow!("Bluetooth task stopped unexpectedly."))
+            }
+            Ok(result) => result,
+        };
+        self.bluetooth_error = None;
+        self.status = match result {
+            Err(e) => {
+                self.bluetooth_error = Some(format!("{e:#}"));
+                if self.scanning {
+                    "Scan failed. Check Bluetooth permissions and scan again."
+                } else if self.selected.is_empty() {
+                    "Disconnected locally. Display did not confirm returning to setup."
+                } else if !self.verified() {
+                    "Couldn’t verify. Scan again, then verify the display. Its ID can change after unpairing."
+                } else {
+                    "Bluetooth request failed. Check the display and refresh its apps."
+                }
+                .into()
+            }
+            Ok(Update::Disconnected) => {
+                "Disconnected. Display returned to setup. Pairing kept.".into()
+            }
+            Ok(Update::Refreshed(id, list)) => {
                 self.focus = list.current.max(1);
                 self.displays.entry(id).or_default().refresh(list);
-                "Display verified. Clock synced and active apps refreshed.".into()
+                "Clock synced and apps refreshed. Studio reconnects as needed.".into()
             }
-            Ok(Ok(Update::Applied {
+            Ok(Update::Applied {
                 device,
                 draft,
                 from_api,
-            })) => {
+            }) => {
                 self.focus = self.displays.entry(device).or_default().applied(draft);
                 if !from_api {
                     self.editing = false;
@@ -401,7 +434,7 @@ impl Studio {
                 }
                 "App confirmed. Refresh for device order and current app.".into()
             }
-            Ok(Ok(Update::Legacy(id, source))) => {
+            Ok(Update::Legacy(id, source)) => {
                 let display = self.displays.entry(id).or_default();
                 display.list.legacy = true;
                 display.legacy_preview = Some(source);
@@ -412,7 +445,7 @@ impl Studio {
                 }
                 "Remote screen confirmed. Refresh for the latest device snapshot.".into()
             }
-            Ok(Ok(Update::Removed(id, name))) => {
+            Ok(Update::Removed(id, name)) => {
                 let display = self.displays.entry(id).or_default();
                 if let Some(slot) = display.slot(&name) {
                     display.list.slots[slot] = None;
@@ -422,24 +455,27 @@ impl Studio {
                 self.focus = 1;
                 format!("Removed {name}. Refresh for the latest device snapshot.")
             }
-            Ok(Ok(Update::Devices(ids))) => {
+            Ok(Update::Devices(ids)) => {
                 self.devices = ids;
                 if !self.devices.contains(&self.selected) {
                     self.selected.clear();
                     self.focus = 0;
+                    if let [id] = self.devices.as_slice() {
+                        self.selected.clone_from(id);
+                        if let Some(display) = self.displays.get_mut(id) {
+                            display.verified = false;
+                        }
+                    }
                 }
                 if self.devices.is_empty() {
                     "No displays found. Check power and Bluetooth permissions, then scan again."
                         .into()
-                } else if !self.selected.is_empty() {
+                } else if self.verified() {
                     "Selected display found again. Refresh to check active apps.".into()
-                } else if self.devices.len() == 1 {
-                    "One display found. Select it to pair or verify access.".into()
+                } else if !self.selected.is_empty() {
+                    VERIFY_HINT.into()
                 } else {
-                    format!(
-                        "{} displays found. Choose one by device ID.",
-                        self.devices.len()
-                    )
+                    "Choose your display by its Bluetooth ID.".into()
                 }
             }
         };
@@ -447,8 +483,26 @@ impl Studio {
         self.scanning = false;
     }
 
+    fn display(&self) -> Option<&Display> {
+        self.displays.get(&self.selected).filter(|d| d.verified)
+    }
+
     fn verified(&self) -> bool {
-        self.displays.contains_key(&self.selected)
+        self.display().is_some()
+    }
+
+    fn disconnect(&mut self, ctx: &egui::Context) {
+        let id = std::mem::take(&mut self.selected);
+        for display in self.displays.values_mut() {
+            display.verified = false;
+        }
+        self.focus = 0;
+        self.bluetooth_error = None;
+        self.status = "Disconnecting… Returning display to setup.".into();
+        self.run(ctx, async move {
+            super::exchange_with(&id, super::Operation::Disconnect).await?;
+            Ok(Update::Disconnected)
+        });
     }
 
     fn post(&mut self, ctx: &egui::Context, request: Request) {
@@ -478,59 +532,49 @@ impl Studio {
         match Bridge::start(ctx.clone()) {
             Ok(bridge) => {
                 self.bridge = Some(bridge);
-                self.status =
-                    "Local API started. Any local app can update a verified display.".into();
+                self.api_error = None;
             }
-            Err(e) => self.status = format!("Local API error: {e:#}"),
+            Err(e) => self.api_error = Some(format!("{e:#}")),
         }
     }
 
     fn refresh(&mut self, ctx: &egui::Context) {
         let id = self.selected.clone();
-        self.status = if self.verified() {
-            "Reading active apps…".into()
-        } else {
-            "Verifying access… Enter the display's six-digit code in the system Bluetooth prompt if asked.".into()
-        };
+        self.status = "Reading active apps…".into();
         self.run(ctx, async move {
             Ok(Update::Refreshed(id.clone(), list_apps(&id).await?))
         });
     }
 
-    fn local_api(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            if !self.selected.is_empty() && !self.verified() {
-                if ui
-                    .add_enabled(self.pending.is_none(), egui::Button::new("Pair / verify"))
-                    .clicked()
-                {
-                    self.refresh(ui.ctx());
-                }
-                ui.label("First use: enter the display code in the system Bluetooth prompt.");
-            }
-            if self.bridge.is_some() {
-                if ui
-                    .button("Stop local API")
-                    .on_hover_text("A send already in progress will finish.")
-                    .clicked()
-                {
-                    self.bridge = None;
-                    self.status = if self.pending.is_some() {
-                        "Local API stopped. The current Bluetooth operation will finish.".into()
+    fn local_api(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("local_api").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                if self.bridge.is_some() {
+                    ui.monospace(URL);
+                    ui.weak(if self.verified() {
+                        "Any local app can send to this display"
                     } else {
-                        "Local API stopped.".into()
-                    };
-                    return;
-                }
-                ui.monospace(URL);
-                ui.label(if self.verified() {
-                    "Open to all local apps"
+                        "Any local app can send after verification"
+                    });
+                    if ui
+                        .small_button("Stop local API")
+                        .on_hover_text("A send already in progress will finish.")
+                        .clicked()
+                    {
+                        self.bridge = None;
+                    }
                 } else {
-                    "Waiting for verified display"
-                });
-            } else if ui.button("Start local API").clicked() {
-                self.start_api(ui.ctx());
-            }
+                    if let Some(error) = &self.api_error {
+                        ui.colored_label(ui.visuals().error_fg_color, "Local API unavailable")
+                            .on_hover_text(error);
+                    } else {
+                        ui.weak("Local API off");
+                    }
+                    if ui.small_button("Start local API").clicked() {
+                        self.start_api(ui.ctx());
+                    }
+                }
+            })
         });
     }
 
@@ -540,7 +584,9 @@ impl Studio {
             studio_style::brand(ui);
             ui.add_space(4.);
             ui.separator();
-            ui.strong("Bluetooth");
+            if ui.available_width() > 600. {
+                ui.strong("Bluetooth");
+            }
             let label = if self.scanning {
                 "Searching nearby…".to_owned()
             } else if self.selected.is_empty() {
@@ -557,21 +603,27 @@ impl Studio {
             };
             let combo = ui.add_enabled_ui(!self.devices.is_empty(), |ui| {
                 egui::ComboBox::from_id_salt("display")
-                    .width(224.)
+                    .width((ui.available_width() - 280.).clamp(200., 300.))
                     .selected_text(label)
                     .show_ui(ui, |ui| {
                         for id in &self.devices {
+                            let offline = self.selected.is_empty();
                             if ui
                                 .selectable_value(&mut self.selected, id.clone(), id)
                                 .changed()
                             {
-                                self.focus = usize::from(self.displays.contains_key(id));
-                                if self.replacement.take().is_some() {
+                                let verified = self.verified();
+                                self.focus = usize::from(verified);
+                                if !offline && self.replacement.take().is_some() {
                                     self.editing = false;
                                 }
-                                self.status =
-                                    "Display selected. Verify access or refresh active apps."
-                                        .into();
+                                self.bluetooth_error = None;
+                                self.status = if verified {
+                                    "Verified this session. Refresh to check active apps."
+                                } else {
+                                    VERIFY_HINT
+                                }
+                                .into();
                             }
                         }
                     })
@@ -583,32 +635,61 @@ impl Studio {
                     })
                     .rect
             });
-            let scan = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let action = if self.scanning {
-                    "Scanning…"
-                } else if self.devices.is_empty() {
-                    "Scan for displays"
+            let mut action = None;
+            if !self.selected.is_empty() && !self.scanning {
+                let button = if self.verified() {
+                    ui.button("Refresh")
+                        .on_hover_text("Read active apps and sync the clock.")
                 } else {
-                    "Scan again"
+                    primary(
+                        ui,
+                        if self.pending.is_some() {
+                            "Verifying…"
+                        } else {
+                            "Verify display"
+                        },
+                    )
                 };
-                let button = primary(ui, action);
                 if button.clicked() {
-                    self.scanning = true;
-                    self.status =
-                        "Looking for C6-Remote-UI. Keep your display powered on and nearby.".into();
-                    self.run(ui.ctx(), async {
-                        Ok(Update::Devices(
-                            discover()
-                                .await?
-                                .iter()
-                                .map(|(_, p)| p.id().to_string())
-                                .collect(),
-                        ))
-                    });
+                    self.refresh(ui.ctx());
                 }
-                button.rect
-            });
-            (combo.inner, scan.inner)
+                action = Some(button.rect);
+            }
+            if self.verified()
+                && ui
+                    .button("Disconnect")
+                    .on_hover_text("Return the display to setup and clear session verification. Keep pairing and drafts.")
+                    .clicked()
+            {
+                self.disconnect(ui.ctx());
+            }
+            let scan = if self.devices.is_empty() || self.scanning {
+                primary(
+                    ui,
+                    if self.scanning {
+                        "Scanning…"
+                    } else {
+                        "Scan for displays"
+                    },
+                )
+            } else {
+                ui.button("Scan again")
+            };
+            if self.pending.is_none() && scan.clicked() {
+                self.scanning = true;
+                self.status =
+                    "Looking for C6-Remote-UI. Keep your display powered on and nearby.".into();
+                self.run(ui.ctx(), async {
+                    Ok(Update::Devices(
+                        discover()
+                            .await?
+                            .iter()
+                            .map(|(_, p)| p.id().to_string())
+                            .collect(),
+                    ))
+                });
+            }
+            (combo.inner, action.unwrap_or(scan.rect))
         })
         .inner
     }
@@ -630,24 +711,34 @@ impl Studio {
                         ui.spacing_mut().interact_size.y = 32.;
                         let controls =
                             ui.add_enabled_ui(self.pending.is_none(), |ui| self.connection(ui));
-                        self.local_api(ui);
-                        ui.horizontal_wrapped(|ui| {
+                        ui.horizontal(|ui| {
                             if self.pending.is_some() {
                                 ui.spinner();
-                            } else if self.selected.is_empty() {
-                                studio_style::chip(ui, "Offline");
                             } else if self.verified() {
                                 studio_style::chip(ui, "Verified");
-                            } else {
-                                studio_style::chip(ui, "Selected");
+                            } else if self.devices.is_empty() {
+                                studio_style::chip(ui, "Offline");
                             }
-                            if self.status.starts_with("Bluetooth error:")
-                                || self.status.starts_with("Local API error:")
-                                || self.status.starts_with("Could not import:")
-                            {
+                            if self.pending.is_some() && !self.scanning && !self.selected.is_empty() && !self.verified() {
+                                ui.label("If prompted, enter the display’s six-digit code in the system Bluetooth dialog.");
+                            } else if self.pending.is_none() && let Some(error) = &self.bluetooth_error {
                                 ui.colored_label(ui.visuals().error_fg_color, &self.status);
+                                ui.menu_button("Details", |ui| {
+                                    ui.set_max_width(320.);
+                                    ui.label(error);
+                                });
+                            } else if self.status.starts_with("Could not import:") {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&self.status)
+                                            .color(ui.visuals().error_fg_color),
+                                    )
+                                    .truncate(),
+                                );
                             } else {
-                                ui.weak(&self.status);
+                                ui.add(
+                                    egui::Label::new(RichText::new(&self.status).weak()).truncate(),
+                                );
                             }
                         });
                         controls.inner
@@ -657,28 +748,25 @@ impl Studio {
     }
 
     fn overview(&mut self, ui: &mut Ui) {
-        let mut refresh = false;
         let mut remove = None;
         ui.horizontal(|ui| {
             ui.heading("Active Apps");
-            refresh = ui
-                .add_enabled(!self.selected.is_empty(), egui::Button::new("Refresh"))
-                .on_hover_text("Read apps from the display and sync its clock.")
-                .clicked();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if primary(ui, "+ New app").clicked() {
+                let new = if self.verified() {
+                    primary(ui, "+ New app")
+                } else {
+                    ui.button("+ New app")
+                };
+                if new.clicked() {
                     self.editing = true;
                     self.replacement = None;
                     self.started = Instant::now();
                 }
             });
         });
-        let apps = order(self.displays.get(&self.selected));
-        ui.weak(match self.displays.get(&self.selected) {
-            None if self.selected.is_empty() => {
-                "Offline examples · Select a display and refresh to see its apps."
-            }
-            None => "Offline examples · Refresh to sync the clock and read active apps.",
+        let apps = order(self.display());
+        ui.weak(match self.display() {
+            None => "Offline examples · Preview and edit without sending anything.",
             Some(d) if d.refreshed => {
                 "Device snapshot · Not live. Refresh to check changes or expiry."
             }
@@ -687,7 +775,7 @@ impl Studio {
         ui.add_space(6.);
         studio_style::card().show(ui, |ui| self.carousel(ui, &apps));
         ui.add_space(6.);
-        let display = self.displays.get(&self.selected);
+        let display = self.displays.get(&self.selected).filter(|d| d.verified);
         studio_style::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             for (row, &index) in apps.iter().enumerate() {
@@ -731,6 +819,7 @@ impl Studio {
                                 self.replacement = Some(d.edit(name, mode, &self.drafts[self.draft]));
                                 self.editing = true;
                                 self.started = Instant::now();
+                                self.bluetooth_error = None;
                                 self.status = if saved {
                                     format!("Editing the last local copy of {name}. The device may have newer content.")
                                 } else {
@@ -742,9 +831,7 @@ impl Studio {
                 });
             }
         });
-        if refresh {
-            self.refresh(ui.ctx());
-        } else if let Some(name) = remove {
+        if let Some(name) = remove {
             let id = self.selected.clone();
             self.status = format!("Removing {name}…");
             self.run(ui.ctx(), async move {
@@ -911,6 +998,7 @@ impl Studio {
     }
 
     fn editor(&mut self, ui: &mut Ui) {
+        let verified = self.verified();
         ui.horizontal(|ui| {
             if ui.button("← Active Apps").clicked() {
                 self.editing = false;
@@ -1024,10 +1112,11 @@ impl Studio {
                     ui.colored_label(ui.visuals().error_fg_color, format!("Cannot send: {e:#}"));
                 }
                 Ok(bytes) => {
-                    let existing = self
-                        .displays
-                        .get(&self.selected)
-                        .is_some_and(|d| d.slot(&draft.app.id).is_some());
+                    let existing = verified
+                        && self
+                            .displays
+                            .get(&self.selected)
+                            .is_some_and(|d| d.slot(&draft.app.id).is_some());
                     ui.label(if existing {
                         "This ID is in the snapshot. Change it to add a separate app."
                     } else {
@@ -1035,7 +1124,7 @@ impl Studio {
                     });
                     let action = if existing { "Update app" } else { "Send app" };
                     if ui
-                        .add_enabled_ui(!self.selected.is_empty(), |ui| primary(ui, action))
+                        .add_enabled_ui(verified, |ui| primary(ui, action))
                         .inner
                         .clicked()
                     {
@@ -1051,8 +1140,8 @@ impl Studio {
                             })
                         });
                     }
-                    if self.selected.is_empty() {
-                        ui.weak("Scan and choose a display to send.");
+                    if !verified {
+                        ui.weak("Verify a display above to send this draft.");
                     }
                 }
             }
@@ -1070,6 +1159,7 @@ impl eframe::App for Studio {
         if self.pending.is_none()
             && let Some(path) = ctx.input(|i| i.raw.dropped_files.first()?.path.clone())
         {
+            self.bluetooth_error = None;
             match load_document(&path).and_then(|b| Draft::new("Custom", std::str::from_utf8(&b)?))
             {
                 Ok(draft) => {
@@ -1085,6 +1175,7 @@ impl eframe::App for Studio {
             }
         }
         self.connection_bar(ctx);
+        self.local_api(ctx);
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.spacing_mut().interact_size.y = 30.;
             ui.spacing_mut().item_spacing.y = 7.;
@@ -1112,7 +1203,7 @@ mod tests {
         let mut studio = Studio::new().unwrap();
         studio.selected = "A".into();
         studio.focus = 1;
-        for (id, selected, focus) in [("A", "A", 1), ("B", "", 0)] {
+        for (id, selected, focus) in [("A", "A", 1), ("B", "B", 0)] {
             let (tx, rx) = mpsc::channel();
             studio.pending = Some(rx);
             studio.scanning = true;
@@ -1128,6 +1219,71 @@ mod tests {
         studio.pending = Some(rx);
         tx.send(result).unwrap();
         studio.poll();
+    }
+
+    #[test]
+    fn display_setup_keeps_one_next_action_and_recovers_from_a_failed_check() {
+        for size in [egui::vec2(740., 570.), egui::vec2(1020., 760.)] {
+            let ctx = egui::Context::default();
+            studio_style::install(&ctx);
+            let mut studio = Studio::new().unwrap();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            let render = |studio: &mut Studio| {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let output = ctx.run(input, |ctx| {
+                    let bar = studio.connection_bar(ctx);
+                    assert!(bar.response.rect.height() < 120.);
+                    studio.local_api(ctx);
+                });
+                let mut labels = vec![];
+                for item in output.shapes {
+                    if let egui::Shape::Text(text) = item.shape {
+                        let label = text.galley.text();
+                        assert!(screen.contains_rect(text.visual_bounding_rect()), "{label}");
+                        assert!(!text.galley.elided, "{label}");
+                        labels.push(label.to_owned());
+                    }
+                }
+                labels
+            };
+            assert!(render(&mut studio).contains(&"Scan for displays".into()));
+            complete(
+                &mut studio,
+                Ok(Update::Devices(vec!["A".into(), "B".into()])),
+            );
+            let labels = render(&mut studio);
+            assert!(labels.contains(&"Choose display (2)".into()));
+            assert!(!labels.contains(&"Verify display".into()));
+            complete(&mut studio, Ok(Update::Devices(vec!["A".into()])));
+            assert_eq!(studio.selected, "A");
+            assert!(!studio.verified());
+            let labels = render(&mut studio);
+            assert!(labels.contains(&VERIFY_HINT.into()));
+            assert_eq!(labels.iter().filter(|s| *s == "Verify display").count(), 1);
+            assert!(!labels.contains(&"Refresh".into()));
+            studio.pending = Some(mpsc::channel().1);
+            let labels = render(&mut studio);
+            assert!(labels.contains(&"Verifying…".into()));
+            assert!(labels.iter().any(|s| s.contains("system Bluetooth dialog")));
+            complete(&mut studio, Err(anyhow::anyhow!("pairing cancelled")));
+            let labels = render(&mut studio);
+            assert!(labels.contains(&"Details".into()));
+            assert!(labels.contains(&"Verify display".into()));
+            assert!(!studio.verified());
+            complete(
+                &mut studio,
+                Ok(Update::Refreshed("A".into(), AppList::default())),
+            );
+            let labels = render(&mut studio);
+            assert!(labels.contains(&"Verified".into()));
+            assert!(labels.contains(&"Disconnect".into()));
+            assert!(labels.contains(&"Refresh".into()));
+            assert!(!labels.contains(&"Details".into()));
+            assert!(!labels.contains(&"Verify display".into()));
+        }
     }
 
     #[test]
@@ -1252,6 +1408,100 @@ mod tests {
         assert_eq!(value["app"]["id"], "review-2");
     }
 
+    fn click(studio: &mut Studio, label: &str) {
+        let ctx = egui::Context::default();
+        studio_style::install(&ctx);
+        let mut events = vec![];
+        for frame in 0..3 {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                studio.connection_bar(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if studio.editing {
+                        studio.editor(ui);
+                    } else {
+                        studio.overview(ui);
+                    }
+                });
+            });
+            if frame == 2 {
+                break;
+            }
+            let pos = output
+                .shapes
+                .iter()
+                .find_map(|item| match &item.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        Some(text.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {label}"));
+            events = vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: frame == 0,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ];
+        }
+    }
+
+    #[tokio::test]
+    async fn disconnect_waits_for_idle_and_requires_fresh_verification_without_losing_drafts() {
+        let mut studio = Studio::new().unwrap();
+        studio.devices = vec!["A".into(), "B".into()];
+        for id in ["A", "B"] {
+            studio.selected = id.into();
+            complete(
+                &mut studio,
+                Ok(Update::Refreshed(id.into(), AppList::default())),
+            );
+        }
+        studio.editing = true;
+        studio.replacement = Some(studio.drafts[0].clone());
+        studio.replacement.as_mut().unwrap().app.id = "unsent".into();
+        studio.pending = Some(mpsc::channel().1);
+        click(&mut studio, "Disconnect");
+        assert!(studio.verified());
+        studio.pending = None;
+        click(&mut studio, "Disconnect");
+        assert!(studio.selected.is_empty());
+        assert!(studio.pending.is_some());
+        complete(&mut studio, Err(anyhow::anyhow!("out of range")));
+        assert!(studio.status.contains("Disconnected locally"));
+        assert_eq!(studio.focus, 0);
+        assert!(studio.editing);
+        assert_eq!(studio.replacement.as_ref().unwrap().app.id, "unsent");
+        for id in ["A", "B"] {
+            studio.selected = id.into();
+            assert!(!studio.verified());
+            assert_eq!(order(studio.display()), [0, 1]);
+        }
+        complete(
+            &mut studio,
+            Ok(Update::Refreshed("B".into(), AppList::default())),
+        );
+        assert!(studio.verified());
+    }
+
+    #[test]
+    fn selecting_without_verifying_keeps_the_editor_offline() {
+        let mut studio = Studio::new().unwrap();
+        studio.selected = "A".into();
+        click(&mut studio, "+ New app");
+        click(&mut studio, "Dashboard");
+        click(&mut studio, "Send app");
+        assert!(studio.pending.is_none());
+        assert!(studio.editing);
+        assert_eq!(studio.drafts[studio.draft].name, "Dashboard");
+    }
+
     #[test]
     fn replacing_an_external_app_keeps_its_identity_and_allows_a_new_lifetime() {
         let mut studio = Studio::new().unwrap();
@@ -1262,48 +1512,6 @@ mod tests {
             ..Default::default()
         };
         complete(&mut studio, Ok(Update::Refreshed("A".into(), list)));
-        let ctx = egui::Context::default();
-        studio_style::install(&ctx);
-        let click = |studio: &mut Studio, label: &str| {
-            let mut events = vec![];
-            for frame in 0..3 {
-                let input = egui::RawInput {
-                    events,
-                    ..Default::default()
-                };
-                let output = ctx.run(input, |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        if studio.editing {
-                            studio.editor(ui);
-                        } else {
-                            studio.overview(ui);
-                        }
-                    });
-                });
-                if frame == 2 {
-                    break;
-                }
-                let pos = output
-                    .shapes
-                    .iter()
-                    .find_map(|item| match &item.shape {
-                        egui::Shape::Text(text) if text.galley.text() == label => {
-                            Some(text.visual_bounding_rect().center())
-                        }
-                        _ => None,
-                    })
-                    .unwrap_or_else(|| panic!("missing {label}"));
-                events = vec![
-                    egui::Event::PointerMoved(pos),
-                    egui::Event::PointerButton {
-                        pos,
-                        button: egui::PointerButton::Primary,
-                        pressed: frame == 0,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ];
-            }
-        };
         click(&mut studio, "Replace");
         assert_eq!(
             studio.replacement.as_ref().unwrap().app.lifetime,
@@ -1431,16 +1639,18 @@ mod tests {
             let _ = ctx.run(input, |ctx| {
                 let bar = studio.connection_bar(ctx);
                 let bounds = bar.response.rect.intersect(ctx.screen_rect()).shrink(14.);
-                let (combo, scan) = bar.inner;
+                let (combo, action) = bar.inner;
                 assert!(
-                    bounds.contains_rect(combo) && bounds.contains_rect(scan),
-                    "view {view}: {bounds:?}, combo {combo:?}, scan {scan:?}"
+                    bounds.contains_rect(combo) && bounds.contains_rect(action),
+                    "view {view}: {bounds:?}, combo {combo:?}, action {action:?}"
                 );
                 assert!(
-                    combo.right() < scan.left(),
-                    "view {view}: {combo:?} overlaps {scan:?}"
+                    combo.right() < action.left(),
+                    "view {view}: {combo:?} overlaps {action:?}"
                 );
-                assert!(scan.width() >= 158. && scan.height() >= 38.);
+                if !studio.verified() {
+                    assert!(action.width() >= 158. && action.height() >= 38.);
+                }
                 egui::CentralPanel::default().show(ctx, |ui| {
                     ui.set_width(ui.available_width() - 28.);
                     let available = ui.available_width();

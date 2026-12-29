@@ -124,6 +124,12 @@ void test_navigation() {
     assert(update(R"({"id":"three","lifetime":"timed","seconds":86400})", save) == Error::ok);
     assert(update(R"({"id":"four","lifetime":"activity"})", save) == Error::ok);
     assert(update(R"({"id":"five","lifetime":"activity"})", save) == Error::limit);
+    assert(display_end_session() && lv_screen_active() == ready_screen);
+    assert(display_list(2, reply) && (reply[7] >> 3) == navigation::ready);
+    assert(!std::memcmp(reply.data() + 8, "three", 5));
+    assert(display_sync_clock(12345) && lv_screen_active() == clock_screen);
+    swipe(80, 400);
+    assert(order.active() == navigation::named + 3);
     swipe(400, 80);
     assert(lv_screen_active() == clock_screen);
     swipe(80, 400);

@@ -291,8 +291,8 @@ void waiting(remote_ui::Document &d) {
         side.x = x; side.y = 100; side.width = 16; side.height = 32;
         side.radius = 8; side.color = 0x98bc73;
     }
-    text(d, "Ready when", 196, 48, 0xf2f5ed);
-    text(d, "you are.", 256, 48, 0xd6ed87);
+    text(d, "Open C6 Studio", 196, 40, 0xf2f5ed);
+    text(d, "Scan for displays", 256, 32, 0xd6ed87);
     text(d, "C6-Remote-UI", 366, 20, 0xb9c2b3);
 }
 struct Capture {
@@ -352,6 +352,17 @@ void capture_tile(lv_event_t *event) {
         ++capture.rows;
     }
 }
+}
+bool display_end_session() {
+    if (esp_lv_adapter_lock(-1) != ESP_OK) return false;
+    if (!pairing_visible) pause_current();
+    order.home = navigation::ready;
+    order.slots[navigation::ready] = navigation::ready;
+    order.focus(navigation::ready);
+    current = navigation::ready;
+    if (!pairing_visible) show_current();
+    esp_lv_adapter_unlock();
+    return true;
 }
 bool display_sync_clock(uint32_t seconds_since_midnight) {
     if (seconds_since_midnight >= day || esp_lv_adapter_lock(-1) != ESP_OK) return false;

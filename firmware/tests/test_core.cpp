@@ -1,4 +1,5 @@
 #include "remote_ui.hpp"
+#include "../main/pairing_key.hpp"
 #include "cJSON.h"
 #include <algorithm>
 #include <cassert>
@@ -149,7 +150,16 @@ void transfer_tests() {
     assert(list(frame(6, 1, 3)).state == State::applied);
     assert(send(t, app, frame(1, 1, 1)).state == State::receiving && !t.reply());
     assert(list(frame(6, 2, 3)).error == Error::busy);
+    auto end_session = [&](const auto &request) {
+        return t.frame(request.data(), request.size(), 0, apply, &app, nullptr, nullptr,
+                       [] { return true; });
+    };
+    assert(end_session(frame(7, 2, 0)).error == Error::busy);
     assert(send(t, app, frame(4, 1, 0)).error == Error::cancelled);
+    assert(end_session(frame(7, 2, 1)).error == Error::malformed);
+    assert(end_session(frame(7, 2, 0, "x")).error == Error::malformed);
+    const auto ended = end_session(frame(7, 2, 0));
+    assert(ended.state == State::applied && ended.id == 2 && !ended.received);
     uint8_t clock[] = {1, 5, 42, 0, 0, 0, 0x9f, 5, 59};
     auto sync = [&] {
         return t.frame(clock, sizeof(clock), 0, apply, &app,
@@ -272,6 +282,15 @@ void typography_motion_tests() {
     assert(motion_fade(w, 1400 * 100 + 350) == 15);
 }
 int main(int argc, char **argv) {
+    PairingKey key;
+    for (unsigned t = 0; t < 4000; t += 100) assert(!key.sample(true, t));
+    assert(!key.sample(false, 4000));
+    assert(!key.sample(true, 4100) && !key.sample(false, 4200));
+    for (unsigned t = 4300; t < 7300; t += 100) assert(!key.sample(true, t));
+    assert(key.sample(true, 7300));
+    for (unsigned t = 7400; t < 11000; t += 100) assert(!key.sample(true, t));
+    assert(!key.sample(false, 11000));
+    assert(!key.sample(true, 11100) && !key.sample(true, 15100));
     schema_tests(); transfer_tests(); typography_motion_tests();
     assert(argc == 2);
     std::ifstream input(argv[1]);

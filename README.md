@@ -77,25 +77,46 @@ Studio and its loopback API, but does not select a display or send a screen.
 ### Using Studio
 
 **Agent needs you** is an editable timed example, not a built-in integration.
-Browse the carousel, then choose **Edit remote screen** to customize Agent,
+Browse the carousel, then choose **+ New app** to customize Agent,
 Ready, Dashboard or Complete using text, color and motion controls. You can
-also drop a v1 JSON file onto the window. Refresh Active Apps to read the
-display's current selection and named apps. A snapshot is not a live subscription;
-refresh after swiping, external updates or expiry.
-Click **Scan for displays**, select the display ID, then **Pair / verify**.
+also drop a v1 JSON file onto the window. You can edit offline; opening an
+example never sends it.
+
+Click **Scan for displays**. Studio selects a single result automatically.
+If several displays appear, choose yours by ID. Click **Verify display**.
+After unpairing, scan again because the Bluetooth ID can change.
 On first use enter the six-digit code shown on the display in the system
 Bluetooth prompt, not Studio. Already paired displays normally skip the prompt.
 Verification syncs the clock and reads active apps without uploading a screen.
-Opening an example never sends it automatically.
+**Verified** means you can send apps this session, not that Bluetooth stays
+connected. Use **Refresh** beside the display picker after swiping, external
+updates or expiry. Active Apps shows a snapshot, not a live subscription.
+
+**Disconnect** asks the selected display to return to the setup screen and
+clears selection and verification for all displays in this Studio session.
+If the board is unreachable or running older firmware, Studio disconnects
+locally and reports the missing confirmation. It keeps drafts, apps and pairing. Studio and
+the local API cannot send again until you select and verify a display.
+The button is disabled while a Bluetooth operation is in progress.
+
+**Buttons** (screen facing you, buttons along the top): left **BOOT**, middle
+**PWR**, right **KEY**. On battery, short-press PWR to turn on and long-press
+PWR to turn off.
+
+**Pair a different laptop:** With the display powered on, hold **KEY** for
+**3 seconds**. This disconnects the current laptop, removes the board's
+owner bond and returns to setup. It does not delete saved apps.
+Forget `C6-Remote-UI` in the old laptop's Bluetooth settings before using
+that laptop again. Scan and verify on the new laptop to see the passkey.
 
 ### Active apps and agent hooks
 
 Studio starts its API on `127.0.0.1:47832` automatically. **Any local process,
 including other users' programs, can send or remove apps without a token.**
 Browser-origin requests are rejected. The API targets the selected display
-after successful verification, refresh or manual delivery in this session.
+after successful verification in this session.
 Until then it returns HTTP 503. Bluetooth pairing is still required.
-**Stop local API** stops new requests until restarted or Studio reopens;
+**Stop local API** in the footer stops new requests until restarted or Studio reopens;
 an in-progress send may finish.
 
 The [c6-display skill](.github/skills/c6-display/SKILL.md) explains the themes
@@ -215,7 +236,8 @@ exporting it produces a static text snapshot.
 
 ### Clock and swipe navigation
 
-Ready is the startup screen. After the first clock sync, swipe left to cycle
+At startup the display prompts you to open C6 Studio and scan for displays.
+Only first-time pairing shows a code. After the first clock sync, swipe left to cycle
 **Clock → legacy screen (if present) → active named apps → Clock**.
 Swipe right to reverse. Empty slots are skipped. Pairing blocks navigation.
 The Rust sender synchronizes the laptop's local time before each screen transfer.
@@ -336,12 +358,12 @@ screen must not replace the previous valid one.
 
 **One screen, one message.** On this roughly 39 mm square display, the icon
 should tell you whether to look up, and the headline should tell you why.
-Keep details on the laptop. These are USB captures of the ESP32 renderer,
-not browser mockups. The first two show the same screen at different phases.
+Keep details on the laptop. The first two images are USB captures of the same
+screen at different phases. The third uses the native LVGL renderer.
 
 | Attention: ink | Attention: cobalt | Waiting |
 | :---: | :---: | :---: |
-| ![Dark alert icon over AGENT NEEDS YOU](design/screens/attention-ink.png) | ![Cobalt alert icon with the same stationary text](design/screens/attention-cobalt.png) | ![Green ready light over Ready when you are](design/screens/waiting-boot.png) |
+| ![Dark alert icon over AGENT NEEDS YOU](design/screens/attention-ink.png) | ![Cobalt alert icon with the same stationary text](design/screens/attention-cobalt.png) | ![Open C6 Studio and scan for displays](design/screens/waiting-boot.png) |
 
 ### Pick colors by meaning
 
@@ -508,6 +530,10 @@ Integers are little-endian. Every frame is 8..20 bytes:
 | `4` ABORT | zero | none |
 | `5` CLOCK | local minutes since midnight, 0..1439 | one byte: seconds, 0..59 |
 | `6` LIST | slot index 0..3 | none |
+| `7` END SESSION | zero | none |
+
+END SESSION returns to setup without clearing apps or pairing. It acknowledges
+`applied` with zero bytes received. Ordinary BLE link closure does not end a session.
 
 LIST uses a protected status **read** instead of a transfer acknowledgement.
 The 20-byte reply contains version 1, opcode 6, request ID (LE u32), slot

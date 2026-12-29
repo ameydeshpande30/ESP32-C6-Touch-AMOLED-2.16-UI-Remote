@@ -69,7 +69,7 @@ class Transfer {
 public:
     Status frame(const uint8_t *data, size_t length, uint64_t now_ms,
                  Apply apply, void *context, bool (*sync_clock)(uint32_t) = nullptr,
-                 bool (*list)(unsigned, AppReply &) = nullptr);
+                 bool (*list)(unsigned, AppReply &) = nullptr, bool (*end_session)() = nullptr);
     const std::optional<AppReply> &reply() const { return reply_; }
     bool expire(uint64_t now_ms);
     void disconnect();
