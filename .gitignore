@@ -1,0 +1,10 @@
+/sender/target/
+/macos/.build/
+/firmware/build/
+/firmware/build-*/
+/firmware/managed_components/
+/firmware/components/gen_bmgr_codes/
+/firmware/sdkconfig
+/firmware/sdkconfig.old
+/firmware/.tools/
+.DS_Store

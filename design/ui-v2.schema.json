@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "C6 Remote UI document v2 (proposed)",
+  "description": "Closed document shape. Also enforce raw-input, global tree, font-capability, layout and resource checks specified in ui-protocol-v2.md; JSON Schema alone is not device admission.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "theme", "root"],
+  "properties": {
+    "version": { "const": 2 },
+    "theme": { "$ref": "#/$defs/theme" },
+    "root": {
+      "allOf": [
+        { "oneOf": [{ "$ref": "#/$defs/column" }, { "$ref": "#/$defs/row" }] },
+        {
+          "type": "object",
+          "required": ["width", "height"],
+          "properties": {
+            "width": { "const": 480 },
+            "height": { "const": 480 }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "hex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "minLength": 7, "maxLength": 7 },
+    "color": {
+      "oneOf": [
+        { "$ref": "#/$defs/hex" },
+        { "enum": ["$background", "$surface", "$text", "$muted", "$accent"] }
+      ]
+    },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}(?![\\s\\S])", "minLength": 1, "maxLength": 32 },
+    "dimension": {
+      "oneOf": [
+        { "type": "integer", "minimum": 1, "maximum": 480 },
+        { "const": "fill" }
+      ]
+    },
+    "fontSize": { "type": "integer", "enum": [12, 16, 20, 24, 32, 40, 48] },
+    "motion": {
+      "oneOf": [
+        { "$ref": "#/$defs/finiteMotion" },
+        { "$ref": "#/$defs/continuousMotion" }
+      ]
+    },
+    "finiteMotion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["preset", "duration_ms", "repeat"],
+      "properties": {
+        "preset": { "enum": ["pulse", "rise"] },
+        "duration_ms": { "type": "integer", "minimum": 120, "maximum": 2000 },
+        "repeat": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "color_end": { "$ref": "#/$defs/hex" }
+      },
+      "dependentSchemas": {
+        "color_end": { "properties": { "preset": { "const": "pulse" } } }
+      }
+    },
+    "continuousMotion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["preset", "duration_ms", "repeat"],
+      "properties": {
+        "preset": { "const": "pulse" },
+        "duration_ms": { "type": "integer", "minimum": 1000, "maximum": 2000 },
+        "repeat": { "const": "until_replaced" },
+        "color_end": { "$ref": "#/$defs/hex" }
+      }
+    },
+    "theme": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["background", "surface", "text", "muted", "accent", "font_size"],
+      "properties": {
+        "background": { "$ref": "#/$defs/hex" },
+        "background_end": { "$ref": "#/$defs/hex" },
+        "surface": { "$ref": "#/$defs/hex" },
+        "text": { "$ref": "#/$defs/hex" },
+        "muted": { "$ref": "#/$defs/hex" },
+        "accent": { "$ref": "#/$defs/hex" },
+        "font_size": { "$ref": "#/$defs/fontSize" }
+      }
+    },
+    "node": {
+      "oneOf": [
+        { "$ref": "#/$defs/column" },
+        { "$ref": "#/$defs/row" },
+        { "$ref": "#/$defs/text" },
+        { "$ref": "#/$defs/spacer" },
+        { "$ref": "#/$defs/rect" },
+        { "$ref": "#/$defs/progress" }
+      ]
+    },
+    "column": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "children"],
+      "if": { "required": ["motion"], "properties": { "motion": { "required": ["color_end"] } } },
+      "then": { "required": ["background"] },
+      "properties": {
+        "type": { "const": "column" },
+        "id": { "$ref": "#/$defs/id" },
+        "width": { "$ref": "#/$defs/dimension" },
+        "height": { "$ref": "#/$defs/dimension" },
+        "padding": { "type": "integer", "minimum": 0, "maximum": 48, "default": 0 },
+        "gap": { "type": "integer", "minimum": 0, "maximum": 48, "default": 0 },
+        "align": { "enum": ["start", "center", "end", "stretch"], "default": "stretch" },
+        "justify": { "enum": ["start", "center", "end", "space_between"], "default": "start" },
+        "background": { "$ref": "#/$defs/color" },
+        "color": { "$ref": "#/$defs/color" },
+        "radius": { "type": "integer", "minimum": 0, "maximum": 32, "default": 0 },
+        "border_width": { "type": "integer", "minimum": 0, "maximum": 4, "default": 0 },
+        "border_color": { "$ref": "#/$defs/color" },
+        "motion": { "$ref": "#/$defs/motion" },
+        "children": { "type": "array", "maxItems": 23, "items": { "$ref": "#/$defs/node" } }
+      }
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "children"],
+      "if": { "required": ["motion"], "properties": { "motion": { "required": ["color_end"] } } },
+      "then": { "required": ["background"] },
+      "properties": {
+        "type": { "const": "row" },
+        "id": { "$ref": "#/$defs/id" },
+        "width": { "$ref": "#/$defs/dimension" },
+        "height": { "$ref": "#/$defs/dimension" },
+        "padding": { "type": "integer", "minimum": 0, "maximum": 48, "default": 0 },
+        "gap": { "type": "integer", "minimum": 0, "maximum": 48, "default": 0 },
+        "align": { "enum": ["start", "center", "end", "stretch"], "default": "stretch" },
+        "justify": { "enum": ["start", "center", "end", "space_between"], "default": "start" },
+        "background": { "$ref": "#/$defs/color" },
+        "color": { "$ref": "#/$defs/color" },
+        "radius": { "type": "integer", "minimum": 0, "maximum": 32, "default": 0 },
+        "border_width": { "type": "integer", "minimum": 0, "maximum": 4, "default": 0 },
+        "border_color": { "$ref": "#/$defs/color" },
+        "motion": { "$ref": "#/$defs/motion" },
+        "children": { "type": "array", "maxItems": 23, "items": { "$ref": "#/$defs/node" } }
+      }
+    },
+    "text": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "text"],
+      "properties": {
+        "type": { "const": "text" },
+        "id": { "$ref": "#/$defs/id" },
+        "width": { "$ref": "#/$defs/dimension" },
+        "height": { "$ref": "#/$defs/dimension" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[\\u0020-\\u007E\\n]*$" },
+        "font_size": { "$ref": "#/$defs/fontSize" },
+        "weight": { "type": "integer", "enum": [400, 600], "default": 400 },
+        "color": { "$ref": "#/$defs/color" },
+        "align": { "enum": ["left", "center", "right"], "default": "left" },
+        "motion": { "$ref": "#/$defs/finiteMotion", "not": { "required": ["color_end"] } },
+        "line_gap": { "type": "integer", "minimum": 0, "maximum": 48, "default": 0 },
+        "max_lines": { "type": "integer", "minimum": 1, "maximum": 8, "default": 1 }
+      }
+    },
+    "spacer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id"],
+      "properties": {
+        "type": { "const": "spacer" },
+        "id": { "$ref": "#/$defs/id" },
+        "size": { "type": "integer", "minimum": 0, "maximum": 480 }
+      }
+    },
+    "rect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "height", "color"],
+      "properties": {
+        "type": { "const": "rect" },
+        "id": { "$ref": "#/$defs/id" },
+        "width": { "$ref": "#/$defs/dimension" },
+        "height": { "$ref": "#/$defs/dimension" },
+        "color": { "$ref": "#/$defs/color" },
+        "radius": { "type": "integer", "minimum": 0, "maximum": 32, "default": 0 },
+        "border_width": { "type": "integer", "minimum": 0, "maximum": 4, "default": 0 },
+        "border_color": { "$ref": "#/$defs/color" },
+        "motion": { "$ref": "#/$defs/motion" }
+      }
+    },
+    "progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "value"],
+      "properties": {
+        "type": { "const": "progress" },
+        "id": { "$ref": "#/$defs/id" },
+        "width": { "$ref": "#/$defs/dimension" },
+        "height": {
+          "oneOf": [
+            { "type": "integer", "minimum": 1, "maximum": 480 },
+            { "const": "fill" }
+          ],
+          "default": 8
+        },
+        "value": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "color": { "$ref": "#/$defs/color" },
+        "track": { "$ref": "#/$defs/color" },
+        "radius": { "type": "integer", "minimum": 0, "maximum": 32, "default": 0 },
+        "motion": { "$ref": "#/$defs/finiteMotion", "not": { "required": ["color_end"] } }
+      }
+    }
+  }
+}

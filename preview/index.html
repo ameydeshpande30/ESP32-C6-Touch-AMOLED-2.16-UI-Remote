@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smallform - JSON display studio</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #252c27;
+      background: #f3f4ed;
+      font-synthesis: none;
+      --line: #dbdfd4;
+      --muted: #647064;
+      --ink: #252c27;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    button, input, select, textarea { font: inherit; }
+    button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+    button { cursor: pointer; }
+    button, input, select, textarea, a { outline-offset: 4px; }
+    :focus-visible { outline: 2px solid #4b6938; }
+    button { transition: background-color 160ms ease-out, border-color 160ms ease-out; }
+    button:disabled { cursor: not-allowed; opacity: .55; }
+    button:active:not(:disabled) { transform: translateY(1px); }
+    .topbar { height: 76px; border-bottom: 1px solid var(--line); }
+    .topbar-inner { max-width: 1280px; height: 100%; margin: auto; padding: 0 40px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .brand { display: flex; align-items: center; gap: 12px; font-size: 23px; letter-spacing: -1px; font-weight: 650; }
+    .brand-mark { display: grid; grid-template-columns: 10px 10px; grid-template-rows: 10px 10px; gap: 3px; transform: rotate(-8deg); }
+    .brand-mark i { background: #283a2b; border-radius: 2px; }
+    .brand-mark i:nth-child(2) { background: #b7cf83; }
+    .brand-mark i:nth-child(3) { border-radius: 2px 2px 2px 8px; }
+    .top-actions { display: flex; gap: 20px; align-items: center; }
+    .concept-tag { color: #5e6a5e; font-size: 12px; display: flex; align-items: center; gap: 8px; }
+    .dot { width: 7px; height: 7px; display: inline-block; border-radius: 50%; background: #738968; flex: none; }
+    .button { border: 1px solid var(--line); border-radius: 10px; background: #f8f9f3; color: var(--ink); min-height: 40px; padding: 8px 16px; font-size: 13px; font-weight: 600; }
+    .button:hover { background: #e8ecdf; border-color: #b6c1ab; }
+    .button.primary { background: #283a2b; border-color: #283a2b; color: #f0f3e8; }
+    .button.primary:hover { background: #3a503c; }
+    main { max-width: 1280px; margin: 0 auto; padding: 32px 40px 24px; }
+    .intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 28px; }
+    .eyebrow { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10px; font-weight: 500; letter-spacing: 1.6px; color: var(--muted); text-transform: uppercase; }
+    h1 { font-size: clamp(29px, 3.2vw, 43px); letter-spacing: -1.5px; line-height: 1.14; margin: 12px 0 8px; font-weight: 500; }
+    h1 em { font-family: Georgia, serif; font-weight: 400; color: #546946; }
+    .intro p { color: var(--muted); font-size: 14px; line-height: 1.6; margin: 0; }
+    .hardware-spec { text-align: right; font: 11px/1.8 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--muted); white-space: nowrap; padding-bottom: 4px; }
+    .studio { border: 1px solid #d5dacd; border-radius: 24px; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr) 320px; background: #e8ebe1; isolation: isolate; }
+    .workspace { min-width: 0; }
+    .workspace-bar { display: flex; justify-content: space-between; align-items: center; padding: 20px 24px 12px; gap: 16px; }
+    .workspace-bar .eyebrow { font-size: 9px; letter-spacing: 1.2px; }
+    .preview-label { color: #52614f; display: flex; align-items: center; gap: 6px; font-size: 11px; }
+    .scale-toggle { border: 1px solid #bec9b3; border-radius: 6px; background: #f0f3e8; color: #42573a; font-size: 10px; padding: 6px 8px; min-height: 32px; white-space: nowrap; }
+    .scale-toggle:hover { background: #dce5ce; }
+    .scale-toggle[aria-pressed="true"] { background: #354a2e; color: #edf2e4; border-color: #354a2e; }
+    .preset-list { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 24px 4px; }
+    .preset { border: 1px solid transparent; background: transparent; border-radius: 8px; color: #5d695a; padding: 8px 12px; min-height: 36px; font-size: 12px; display: flex; align-items: center; gap: 6px; }
+    .preset:hover { background: #dce2d2; }
+    .preset[aria-pressed="true"] { border-color: #c9d1c0; background: #f4f6ed; color: #293d29; }
+    .preset span { font-size: 11px; opacity: .7; }
+    .canvas-area { display: flex; justify-content: center; align-items: center; padding: 16px 24px; min-height: 544px; }
+    .device-stage { position: relative; width: 512px; max-width: 100%; aspect-ratio: 1; background: #161d18; border: 1px solid #414a3e; border-radius: 48px; isolation: isolate; }
+    .device-stage.physical-size { width: calc(38.8mm + 30px); border-radius: 20px; }
+    .screen { position: absolute; top: 15px; left: 15px; width: 480px; height: 480px; border-radius: 32px; overflow: hidden; transform-origin: top left; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    .screen { touch-action: pan-y pinch-zoom; user-select: none; cursor: grab; }
+    .screen:active { cursor: grabbing; }
+    .screen > * { width: 480px; height: 480px; }
+    .screen .ui-node { box-sizing: border-box; min-width: 0; max-width: 100%; flex-shrink: 0; }
+    .canvas-caption { padding: 0 24px 20px; display: flex; align-items: center; justify-content: center; gap: 12px; color: #62705c; font: 10px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .canvas-caption .separator { color: #a4af9b; }
+    .properties { border-left: 1px solid #d5dacd; background: #f9faf4; }
+    .properties-head { padding: 24px 24px 20px; border-bottom: 1px solid var(--line); }
+    .properties-head h2 { font-size: 20px; font-weight: 550; letter-spacing: -.5px; margin: 0 0 6px; }
+    .properties-head p { font-size: 12px; color: var(--muted); margin: 0; line-height: 1.6; }
+    .property-section { padding: 20px 24px; border-bottom: 1px solid var(--line); }
+    .section-label { font-size: 10px; font-weight: 600; letter-spacing: 1px; color: #606e5b; text-transform: uppercase; margin-bottom: 12px; display: block; }
+    .field-label { display: block; font-size: 12px; font-weight: 500; margin: 12px 0 8px; }
+    #headline-input { width: 100%; resize: vertical; min-height: 68px; max-height: 128px; border: 1px solid #cbd2c2; background: #f1f3ea; padding: 10px 12px; line-height: 1.5; border-radius: 9px; font-size: 13px; color: #34432f; }
+    .field-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    #font-target { background: transparent; border: 1px solid #cbd2c2; border-radius: 6px; padding: 5px 8px; font-size: 11px; color: #4a5b43; max-width: 148px; }
+    .size-readout { font: 20px ui-monospace, SFMono-Regular, Consolas, monospace; color: #30402b; letter-spacing: -1px; white-space: nowrap; }
+    .size-readout small { font: 11px -apple-system, sans-serif; letter-spacing: 0; color: var(--muted); margin-left: 3px; }
+    #font-size { accent-color: #435d35; width: 100%; height: 24px; margin: 12px 0 0; cursor: pointer; }
+    .range-labels { display: flex; justify-content: space-between; color: #677260; font: 9px ui-monospace, monospace; margin-top: 2px; }
+    .physical-hint { font-size: 10px; color: #65705e; line-height: 1.6; margin: 8px 0 0; }
+    .motion-controls { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+    .motion-controls button { border: 1px solid #c8d1bd; border-radius: 6px; background: #f0f3e8; color: #42573a; font-size: 11px; min-height: 32px; padding: 6px 10px; }
+    .motion-controls button:hover { background: #e0e9d4; }
+    .motion-controls button[aria-pressed="true"] { background: #354a2e; border-color: #354a2e; color: #f0f3e8; }
+    .theme-list { display: flex; gap: 6px; }
+    .theme { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 7px; font-size: 10px; color: #5b6855; border: 1px solid #d8dece; border-radius: 8px; padding: 8px 4px; background: #f5f7ef; }
+    .theme:hover { background: #e9efdf; }
+    .theme[aria-pressed="true"] { border-color: #597049; color: #2f4526; background: #edf2e4; }
+    .swatch { display: block; width: 100%; height: 18px; border-radius: 4px; }
+    .theme[data-theme="moss"] .swatch { background: #d6ed87; border-bottom: 4px solid #233427; }
+    .theme[data-theme="coral"] .swatch { background: #f19689; border-bottom: 4px solid #321b20; }
+    .theme[data-theme="glacier"] .swatch { background: #b0d7e4; border-bottom: 4px solid #24333b; }
+    .accent-row { display: flex; align-items: center; gap: 8px; }
+    #accent { width: 28px; height: 28px; border: 1px solid #c2ccb7; border-radius: 6px; padding: 2px; background: transparent; cursor: pointer; }
+    #accent-hex { font: 11px ui-monospace, monospace; color: #596850; }
+    .json-section { padding: 16px 24px; }
+    details summary { font-size: 12px; font-weight: 550; cursor: pointer; padding: 4px 0; }
+    details summary:hover { color: #4e6f34; }
+    #json-editor { width: 100%; height: 240px; resize: vertical; margin: 12px 0 8px; padding: 10px; border: 1px solid #ccd4c1; border-radius: 8px; background: #eff2e7; color: #30432c; font: 10px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; tab-size: 2; }
+    .json-hint { font-size: 10px; color: #65705e; line-height: 1.6; margin: 8px 0 0; }
+    #apply-json { width: 100%; font-size: 11px; min-height: 36px; }
+    .properties-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 24px 20px; }
+    #reset { border: 0; background: transparent; padding: 6px 0; font-size: 11px; color: #5e6c55; text-decoration: underline; text-underline-offset: 3px; }
+    #reset:hover { color: #233e1d; }
+    .draft { font: 9px ui-monospace, monospace; padding: 4px 6px; border: 1px solid #d6ddcb; border-radius: 4px; color: #5b6d4d; }
+    .status-strip { min-height: 44px; margin-top: 12px; padding: 10px 4px; display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
+    #preview-status { color: #54674b; font-size: 11px; line-height: 1.6; margin: 0; }
+    #preview-status[data-error="true"] { color: #a43d22; }
+    .device-note { font-size: 10px; line-height: 1.6; color: #6a7364; margin: 0; text-align: right; max-width: 380px; }
+    footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: 4px; padding: 12px 0; border-top: 1px solid var(--line); color: #6a7364; font-size: 10px; line-height: 1.6; }
+    footer a { color: #506348; text-underline-offset: 3px; }
+    @media (max-width: 980px) {
+      .hardware-spec { display: none; }
+      .studio { grid-template-columns: minmax(0, 1fr) 280px; }
+      .canvas-area { padding: 16px; }
+      .device-stage { border-radius: 36px; }
+      .workspace-bar, .preset-list { padding-left: 16px; padding-right: 16px; }
+      main { padding: 28px 24px 20px; }
+      .topbar-inner { padding: 0 24px; }
+      .preset { padding: 8px; font-size: 11px; }
+    }
+    @media (max-width: 700px) {
+      .topbar { height: 64px; }
+      .topbar-inner { padding: 0 16px; }
+      .top-actions { gap: 8px; }
+      .concept-tag { display: none; }
+      main { padding: 24px 16px 16px; }
+      .intro { margin-bottom: 20px; }
+      h1 { letter-spacing: -1px; }
+      h1 em { display: block; }
+      .intro p { font-size: 12px; max-width: 36ch; }
+      .studio { grid-template-columns: 1fr; border-radius: 20px; }
+      .canvas-area { min-height: 360px; }
+      .properties { border-left: 0; border-top: 1px solid var(--line); }
+      .property-section { padding: 16px 20px; }
+      .properties-head { padding: 20px; }
+      .theme-list { max-width: 320px; }
+      .status-strip { display: block; }
+      .device-note { text-align: left; max-width: none; margin-top: 8px; }
+      footer { align-items: flex-start; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>smallform<span style="font-size:11px;letter-spacing:0;font-weight:400;color:#697660;margin-left:4px">/ studio</span></div>
+      <div class="top-actions">
+        <span class="concept-tag"><span class="dot"></span>HTML concept. No BLE connection.</span>
+        <button class="button primary" id="export" type="button">Export JSON <span aria-hidden="true">&darr;</span></button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="page-title">
+      <div>
+        <div class="eyebrow">A desk signal. Not another dashboard.</div>
+        <h1 id="page-title">A little screen. <em>Impossible to miss.</em></h1>
+        <p>One clear message. A confident color. A little movement when it matters.</p>
+      </div>
+      <div class="hardware-spec">ESP32-C6 / 2.16-inch AMOLED<br>480 x 480 / approximately 38.8 mm wide</div>
+    </section>
+    <div class="studio">
+      <section class="workspace" aria-label="Display preview">
+        <div class="workspace-bar">
+          <span class="eyebrow">Your display / live browser preview</span>
+          <button type="button" class="scale-toggle" id="physical-size" aria-pressed="false">Show approximate desk size</button>
+        </div>
+        <div class="preset-list" role="group" aria-label="Example screen">
+          <button class="preset" data-preset="attention" aria-pressed="true"><span>01</span> Needs attention</button>
+          <button class="preset" data-preset="progress" aria-pressed="false"><span>02</span> In the flow</button>
+          <button class="preset" data-preset="complete" aria-pressed="false"><span>03</span> All clear</button>
+          <button class="preset" data-preset="waiting" aria-pressed="false"><span>00</span> Waiting / clock</button>
+        </div>
+        <div class="canvas-area">
+          <div class="device-stage" id="device-stage">
+            <div class="screen" id="screen" role="img" aria-label="Agent notification screen"></div>
+          </div>
+        </div>
+        <div class="canvas-caption"><span id="scale-caption">ENLARGED DESIGN VIEW</span><span class="separator">/</span><span>SWIPE OR DRAG LEFT / RIGHT</span></div>
+      </section>
+      <aside class="properties" aria-labelledby="properties-title">
+        <div class="properties-head"><h2 id="properties-title">Shape the signal.</h2><p>Any screen. Defined entirely in JSON.</p></div>
+        <section class="property-section">
+          <label for="headline-input" class="section-label">The message</label>
+          <textarea id="headline-input" rows="2" maxlength="128" spellcheck="false">AGENT
+NEEDS YOU</textarea>
+          <div class="field-line" style="margin-top:16px">
+            <label for="font-target" class="section-label" style="margin:0">Typography</label>
+            <select id="font-target">
+              <option value="headline">Headline</option>
+              <option value="body">Body copy</option>
+              <option value="footer">Footer</option>
+            </select>
+          </div>
+          <div class="field-line" style="margin-top:12px">
+            <label for="font-size" style="font-size:12px;color:#62705b">Font size</label>
+            <output class="size-readout" id="font-readout" for="font-size">40<small>px</small></output>
+          </div>
+          <input id="font-size" type="range" min="0" max="6" step="1" value="5" aria-valuetext="40 pixels">
+          <div class="range-labels" aria-hidden="true"><span>12</span><span>16</span><span>20</span><span>24</span><span>32</span><span>40</span><span>48</span></div>
+          <p class="physical-hint" id="font-physical">40 native pixels is about 3.2 mm em-height on the panel.</p>
+          <div class="motion-controls" role="group" aria-label="Animation preview">
+            <button type="button" id="motion-toggle" aria-pressed="true">Motion on</button>
+            <button type="button" id="replay">Replay signal</button>
+          </div>
+          <p class="physical-hint">Small signals breathe; completion settles. No flashing. Respects reduced motion.</p>
+        </section>
+        <section class="property-section">
+          <span class="section-label" id="theme-label">Signal color</span>
+          <div class="theme-list" role="group" aria-labelledby="theme-label">
+            <button class="theme" data-theme="moss" aria-pressed="true"><span class="swatch" aria-hidden="true"></span>Moss</button>
+            <button class="theme" data-theme="coral" aria-pressed="false"><span class="swatch" aria-hidden="true"></span>Coral</button>
+            <button class="theme" data-theme="glacier" aria-pressed="false"><span class="swatch" aria-hidden="true"></span>Glacier</button>
+          </div>
+          <div class="field-line" style="margin-top:16px">
+            <label for="accent" style="font-size:12px">Signal fill</label>
+            <div class="accent-row"><span id="accent-hex">#D6ED87</span><input id="accent" type="color" value="#d6ed87"></div>
+          </div>
+        </section>
+        <div class="json-section">
+          <details id="json-details">
+            <summary>Edit the JSON</summary>
+            <label for="json-editor" class="field-label">Screen document (draft v2)</label>
+            <textarea id="json-editor" spellcheck="false" maxlength="16384" aria-describedby="json-hint"></textarea>
+            <button id="apply-json" class="button" type="button">Apply to preview</button>
+            <p class="json-hint" id="json-hint">Preview subset only. Draft v2 is not accepted by the current v1 firmware. Last valid preview is kept on errors.</p>
+          </details>
+        </div>
+        <div class="properties-foot"><button id="reset" type="button">Reset example</button><span class="draft">PROTOCOL V2 / CONCEPT</span></div>
+      </aside>
+    </div>
+    <div class="status-strip">
+      <p id="preview-status" role="status" aria-live="polite"></p>
+      <p class="device-note">2.16-inch diagonal implies a square display about 38.8 mm wide. Desk size is approximate: browser millimeters need calibration. Frame and fonts are illustrative. Swipes switch examples locally, not over BLE.</p>
+    </div>
+    <footer>
+      <span>Small surface. Clear intent. Made for your ESP32-C6.</span>
+      <span>Design reference: <a href="https://github.com/tommyjepsen/awesome-ux-skills" target="_blank" rel="noreferrer">Awesome UX Skills</a></span>
+    </footer>
+  </main>
+  <script type="module">
+    const $ = (id) => document.getElementById(id);
+    const sizes = [12, 16, 20, 24, 32, 40, 48];
+    const palettes = {
+      moss: { background: "#D6ED87", surface: "#C3DC74", text: "#1E301B", muted: "#405331", accent: "#26421F", font_size: 16 },
+      coral: { background: "#F19689", surface: "#F7AEA3", text: "#321B20", muted: "#573A34", accent: "#321B20", font_size: 16 },
+      glacier: { background: "#B0D7E4", surface: "#9CC6D5", text: "#173340", muted: "#365969", accent: "#1D485D", font_size: 16 },
+      night: { background: "#151A17", surface: "#232B25", text: "#F0F2E9", muted: "#A4B0A4", accent: "#D6ED87", font_size: 16 }
+    };
+    const text = (id, value, font_size, color = "$text", max_lines = 1) => ({ type: "text", id, text: value, font_size, color, max_lines });
+    const column = (id, children, extra = {}) => ({ type: "column", id, children, ...extra });
+    const timeLabel = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+    function example(kind) {
+      if (kind === "waiting") {
+        return {
+          version: 2,
+          theme: structuredClone(palettes.night),
+          root: column("screen", [
+            { type: "row", id: "ready", gap: 10, align: "center", children: [
+              { type: "rect", id: "ready-light", width: 12, height: 12, radius: 6, color: "$accent", motion: { preset: "pulse", duration_ms: 2000, repeat: "until_replaced" } },
+              text("identity", "READY WHEN YOU ARE", 16, "$muted")
+            ] },
+            column("clock", [
+              { ...text("headline", timeLabel(), 48, "$text"), align: "center" },
+              { ...text("body", new Date().toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).toUpperCase(), 16, "$muted"), align: "center" }
+            ], { gap: 16, align: "center" }),
+            { ...text("footer", "C6-Remote-UI / waiting for BLE", 12, "$accent"), align: "center" }
+          ], { width: 480, height: 480, padding: 40, gap: 24, align: "center", justify: "space_between", background: "$background" })
+        };
+      }
+      const content = {
+        attention: { icon: "!", headline: "AGENT\nNEEDS YOU", palette: "coral" },
+        progress: { label: "NO ACTION NEEDED", icon: "/", headline: "Deep in\nfocus.", body: "Your agent is running the checks.", footer: "Sample progress: 72 percent", palette: "glacier" },
+        complete: { label: "A LITTLE GOOD NEWS", icon: "+", headline: "All done.\nAll yours.", body: "The work is ready. The checks are green.", footer: "Open the summary on your laptop", palette: "moss" }
+      }[kind];
+      const attention = kind === "attention";
+      const marker = attention
+        ? column("signal-icon", [
+            { type: "rect", id: "signal-stem", width: 8, height: 28, color: "#FFF5DC", radius: 3 },
+            { type: "rect", id: "signal-dot", width: 8, height: 8, color: "#FFF5DC", radius: 3 }
+          ], { width: 64, height: 64, gap: 6, background: "$text", radius: 16, align: "center", justify: "center", motion: { preset: "pulse", duration_ms: 1800, repeat: "until_replaced", color_end: "#2349C4" } })
+        : text("mark", content.icon, 48, "$background");
+      return {
+        version: 2,
+        theme: structuredClone(palettes[content.palette]),
+        root: column("screen", [
+          ...(content.label ? [text("identity", content.label, 16, "$muted")] : []),
+          column("signal", [marker], { width: 96, ...(attention ? { height: 66 } : { height: 96, background: "$text", radius: 24 }), align: "center", justify: "center" }),
+          { ...text("headline", content.headline, 48, "$text", 2), align: "center", ...(attention ? { width: "fill", line_gap: 26 } : {}) },
+          ...(content.body ? [{ ...text("body", content.body, 16, "$muted", 2), align: "center" }] : []),
+          ...(kind === "progress" ? [{ type: "rect", id: "activity", width: 60, height: 8, radius: 4, color: "$accent", motion: { preset: "pulse", duration_ms: 1400, repeat: "until_replaced" } }] : []),
+          ...(content.footer ? [{ ...text("footer", content.footer, 16, "$text"), align: "center", motion: { preset: "rise", duration_ms: 320, repeat: 1 } }] : [])
+        ], { width: 480, height: 480, padding: 40, gap: attention ? 40 : 8, align: "center", justify: attention ? "center" : "space_between" })
+      };
+    }
+    let activePreset = "attention";
+    let state = example(activePreset);
+    let clockLive = false;
+    let motionEnabled = true;
+    let runningAnimations = [];
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    const findNode = (node, id) => node.id === id ? node : (node.children || []).map((child) => findNode(child, id)).find(Boolean);
+    const resolve = (value, theme) => value?.startsWith("$") ? theme[value.slice(1)] : value;
+    const colorValid = (value) => typeof value === "string" && (/^#[0-9a-f]{6}$/i.test(value) || /^\$(background|surface|text|muted|accent)$/.test(value));
+    const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+    function require(condition, message) { if (!condition) throw new Error(message); }
+    function validate(doc) {
+      require(isObject(doc) && doc.version === 2, "Use a draft version 2 screen object.");
+      require(Object.keys(doc).every((key) => ["version", "theme", "root"].includes(key)), "Unknown document field.");
+      require(isObject(doc.theme), "theme must be an object.");
+      require(Object.keys(doc.theme).every((key) => Object.hasOwn(palettes.coral, key)), "Unknown theme field.");
+      for (const key of ["background", "surface", "text", "muted", "accent", "background_end"]) {
+        if (key === "background_end" && !Object.hasOwn(doc.theme, key)) continue;
+        require(typeof doc.theme[key] === "string" && /^#[0-9a-f]{6}$/i.test(doc.theme[key]), `theme.${key} must be #RRGGBB.`);
+      }
+      require(sizes.includes(doc.theme.font_size), "Unsupported theme font size.");
+      require(new TextEncoder().encode(JSON.stringify(doc, null, 2)).length <= 8192, "Exported document exceeds 8192 bytes.");
+      const ids = new Set();
+      let count = 0;
+      let motions = 0;
+      function walk(node, depth) {
+        require(isObject(node), "Each node must be an object.");
+        require(depth <= 4 && ++count <= 24, "Limit the design to 24 nodes and 4 node levels.");
+        require(typeof node.id === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(node.id) && !ids.has(node.id), "Every node needs a unique lowercase id.");
+        ids.add(node.id);
+        const common = ["id", "type"];
+        const fields = {
+          column: ["width", "height", "background", "radius", "border_width", "border_color", "motion", "color", "children", "padding", "gap", "align", "justify"],
+          row: ["width", "height", "background", "radius", "border_width", "border_color", "motion", "color", "children", "padding", "gap", "align", "justify"],
+          text: ["width", "height", "text", "font_size", "color", "weight", "max_lines", "line_gap", "align", "motion"],
+          progress: ["width", "height", "radius", "motion", "value", "color", "track"],
+          rect: ["width", "height", "color", "radius", "border_width", "border_color", "motion"],
+          spacer: ["size"]
+        };
+        require(Object.hasOwn(fields, node.type), `Unsupported node type: ${node.type}`);
+        require(Object.keys(node).every((key) => common.includes(key) || fields[node.type].includes(key)), `Unknown field on ${node.id}.`);
+        for (const key of ["width", "height"]) if (node[key] !== undefined) require(node[key] === "fill" || (Number.isInteger(node[key]) && node[key] >= 1 && node[key] <= 480), `${node.id}.${key} must be 1..480 or fill.`);
+        for (const [key, max] of [["padding", 48], ["gap", 48], ["line_gap", 48], ["radius", 32], ["border_width", 4]]) if (node[key] !== undefined) require(Number.isInteger(node[key]) && node[key] >= 0 && node[key] <= max, `Invalid ${node.id}.${key}.`);
+        for (const key of ["background", "border_color", "color", "track"]) if (node[key] !== undefined) require(colorValid(node[key]), `Invalid ${node.id}.${key}.`);
+        if (node.motion !== undefined) {
+          const m = node.motion;
+          require(++motions <= 2 && isObject(m) && Object.keys(m).every((key) => ["preset", "duration_ms", "repeat", "color_end"].includes(key)) && ["pulse", "rise"].includes(m.preset) && Number.isInteger(m.duration_ms) && m.duration_ms >= 120 && m.duration_ms <= 2000 && ((Number.isInteger(m.repeat) && m.repeat >= 1 && m.repeat <= 3) || (m.repeat === "until_replaced" && m.preset === "pulse")), `Invalid motion on ${node.id}.`);
+          if (m.color_end !== undefined) require(m.preset === "pulse" && typeof m.color_end === "string" && /^#[0-9a-f]{6}$/i.test(m.color_end) && (node.background || node.type === "rect"), `Color pulse on ${node.id} requires a fill and a #RRGGBB endpoint.`);
+          if (m.repeat === "until_replaced") require(m.duration_ms >= 1000, "Continuous pulse must last at least 1000 ms.");
+          if (m.preset === "pulse") require(["rect", "row", "column"].includes(node.type) && Number.isInteger(node.width) && node.width <= 64 && Number.isInteger(node.height) && node.height <= 64, `Pulse on ${node.id} needs a non-text block at most 64 x 64.`);
+        }
+        if (node.type === "text") {
+          require(typeof node.text === "string" && node.text.length >= 1 && node.text.length <= 256 && /^[\x20-\x7e\n]*$/.test(node.text), `${node.id}.text must be 1..256 ASCII characters; newlines allowed.`);
+          if (node.font_size !== undefined) require(sizes.includes(node.font_size), `Unsupported font size on ${node.id}.`);
+          if (node.weight !== undefined) require([400, 600].includes(node.weight), `Unsupported weight on ${node.id}.`);
+          if (node.align !== undefined) require(["left", "center", "right"].includes(node.align), `Invalid text alignment on ${node.id}.`);
+          if (node.max_lines !== undefined) require(Number.isInteger(node.max_lines) && node.max_lines >= 1 && node.max_lines <= 4, `Invalid max_lines on ${node.id}.`);
+        }
+        if (node.type === "rect") require(node.height !== undefined && node.color !== undefined, `${node.id} requires height and color.`);
+        if (node.type === "spacer" && node.size !== undefined) require(Number.isInteger(node.size) && node.size >= 0 && node.size <= 480, `${node.id}.size must be 0..480.`);
+        if (node.type === "progress") require(Number.isInteger(node.value) && node.value >= 0 && node.value <= 100, `Invalid progress on ${node.id}.`);
+        if (node.type === "row" || node.type === "column") {
+          if (node.align !== undefined) require(["start", "center", "end", "stretch"].includes(node.align), `Invalid alignment on ${node.id}.`);
+          if (node.justify !== undefined) require(["start", "center", "end", "space_between"].includes(node.justify), `Invalid justification on ${node.id}.`);
+          require(Array.isArray(node.children), `${node.id}.children must be an array.`);
+          node.children.forEach((child) => walk(child, depth + 1));
+        }
+      }
+      walk(doc.root, 1);
+      require(["row", "column"].includes(doc.root.type), "The root must be a row or column.");
+      require(doc.root.width === 480 && doc.root.height === 480, "The root must be 480 x 480.");
+      return count;
+    }
+    function buildNode(node, theme, parentType, inheritedColor = theme.text) {
+      const el = document.createElement("div");
+      el.className = "ui-node";
+      el.dataset.nodeId = node.id;
+      el.dataset.nodeType = node.type;
+      const s = el.style;
+      const width = node.width ?? (["rect", "progress"].includes(node.type) ? "fill" : undefined);
+      if (width === "fill") {
+        if (parentType === "row") s.flex = "1 1 0";
+        else s.width = "100%";
+      } else if (width !== undefined) s.width = `${width}px`;
+      if (node.height === "fill") {
+        if (parentType === "column") s.flex = "1 1 0";
+        else s.height = "100%";
+      } else if (node.height !== undefined) s.height = `${node.height}px`;
+      if (node.background) s.backgroundColor = resolve(node.background, theme);
+      if (!parentType && !node.background && theme.background_end) s.backgroundImage = `linear-gradient(${theme.background}, ${theme.background_end})`;
+      s.borderRadius = `${node.radius || 0}px`;
+      if (node.border_width) s.border = `${node.border_width}px solid ${resolve(node.border_color || "$muted", theme)}`;
+      if (node.type === "row" || node.type === "column") {
+        s.display = "flex";
+        s.flexDirection = node.type === "row" ? "row" : "column";
+        s.padding = `${node.padding || 0}px`;
+        s.gap = `${node.gap || 0}px`;
+        s.alignItems = ({ start: "flex-start", end: "flex-end", center: "center", stretch: "stretch" })[node.align || "stretch"];
+        s.justifyContent = ({ start: "flex-start", end: "flex-end", center: "center", space_between: "space-between" })[node.justify || "start"];
+        for (const child of node.children) el.append(buildNode(child, theme, node.type, resolve(node.color || inheritedColor, theme)));
+      } else if (node.type === "text") {
+        const size = node.font_size || theme.font_size;
+        const lineHeight = size >= 24 ? 1.25 : 1.5;
+        el.textContent = node.text;
+        s.fontSize = `${size}px`;
+        s.fontWeight = node.weight || 400;
+        s.lineHeight = `${lineHeight}`;
+        s.letterSpacing = size >= 32 ? "-1.2px" : "0";
+        if (node.line_gap) {
+          // CSS splits leading above and below the line; only keep the space between lines.
+          s.lineHeight = `${[14, 18, 22, 27, 35, 44, 52][sizes.indexOf(size)] + node.line_gap}px`;
+          s.marginBlock = `${-node.line_gap / 2}px`;
+          s.letterSpacing = size >= 32 ? "1px" : "normal";
+        }
+        s.color = resolve(node.color || inheritedColor, theme);
+        s.textAlign = node.align || "left";
+        s.whiteSpace = "pre-line";
+        s.overflow = "hidden";
+        s.display = "-webkit-box";
+        s.webkitBoxOrient = "vertical";
+        s.webkitLineClamp = `${node.max_lines || 1}`;
+      } else if (node.type === "progress") {
+        el.setAttribute("role", "progressbar");
+        el.setAttribute("aria-label", "Example progress");
+        el.setAttribute("aria-valuenow", node.value);
+        el.setAttribute("aria-valuemin", "0");
+        el.setAttribute("aria-valuemax", "100");
+        s.backgroundColor = resolve(node.track || "$surface", theme);
+        if (node.height === undefined) s.height = "8px";
+        s.overflow = "hidden";
+        const fill = document.createElement("div");
+        Object.assign(fill.style, { height: "100%", width: `${node.value}%`, backgroundColor: resolve(node.color || "$accent", theme), borderRadius: "inherit" });
+        el.append(fill);
+      } else if (node.type === "rect") {
+        s.backgroundColor = resolve(node.color || "$accent", theme);
+      } else if (node.type === "spacer") {
+        if (node.size === undefined) s.flex = "1 1 0";
+        else s[parentType === "row" ? "width" : "height"] = `${node.size}px`;
+      }
+      return el;
+    }
+    function playMotion() {
+      runningAnimations.forEach((animation) => animation.cancel());
+      runningAnimations = [];
+      if (!motionEnabled || reducedMotion.matches) return;
+      function walk(node) {
+        if (node.motion) {
+          const element = Array.from($("screen").querySelectorAll("[data-node-id]")).find((el) => el.dataset.nodeId === node.id);
+          const pulse = node.motion.preset === "pulse";
+          const base = element.style.backgroundColor;
+          const frames = node.motion.color_end
+            ? { backgroundColor: [base, node.motion.color_end, base] }
+            : pulse ? { opacity: [1, .7, 1] } : { transform: ["translateY(6px)", "translateY(0)"] };
+          runningAnimations.push(element.animate(frames, { duration: node.motion.duration_ms, iterations: node.motion.repeat === "until_replaced" ? Infinity : node.motion.repeat, easing: pulse ? "linear" : "ease-in-out" }));
+        }
+        (node.children || []).forEach(walk);
+      }
+      walk(state.root);
+    }
+    function showStatus(message, error = false) {
+      $("preview-status").textContent = message;
+      $("preview-status").dataset.error = `${error}`;
+    }
+    function syncControls() {
+      const headline = findNode(state.root, "headline");
+      $("headline-input").value = headline?.text || "";
+      $("headline-input").disabled = !headline;
+      for (const option of $("font-target").options) option.disabled = !findNode(state.root, option.value);
+      if (!findNode(state.root, $("font-target").value)) $("font-target").value = "headline";
+      const target = findNode(state.root, $("font-target").value);
+      const size = target?.font_size || state.theme.font_size;
+      $("font-size").value = Math.max(0, sizes.indexOf(size));
+      $("font-size").disabled = !target;
+      $("font-size").setAttribute("aria-valuetext", `${size} pixels`);
+      $("font-physical").textContent = `${size} native pixels is about ${(size * 38.8 / 480).toFixed(1)} mm em-height on the panel.`;
+      $("font-readout").replaceChildren(document.createTextNode(`${size}`), Object.assign(document.createElement("small"), { textContent: "px" }));
+      $("accent").value = state.theme.background;
+      $("accent-hex").textContent = state.theme.background.toUpperCase();
+      $("json-editor").value = JSON.stringify(state, null, 2);
+      for (const button of document.querySelectorAll(".theme")) button.setAttribute("aria-pressed", `${Object.entries(palettes[button.dataset.theme]).every(([key, value]) => state.theme[key] === value)}`);
+      for (const button of document.querySelectorAll(".preset")) button.setAttribute("aria-pressed", `${button.dataset.preset === activePreset}`);
+    }
+    function render(candidate = state) {
+      try {
+        const count = validate(candidate);
+        const element = buildNode(candidate.root, candidate.theme);
+        const previous = Array.from($("screen").childNodes);
+        const previousBackground = $("screen").style.backgroundColor;
+        $("screen").replaceChildren(element);
+        $("screen").style.backgroundColor = candidate.theme.background;
+        const overflow = element.scrollHeight > 481 || element.scrollWidth > 481 ||
+          Array.from(element.querySelectorAll('[data-node-type="text"]')).some((node) => node.scrollHeight > node.clientHeight + 1);
+        if (overflow) {
+          $("screen").replaceChildren(...previous);
+          $("screen").style.backgroundColor = previousBackground;
+          showStatus("The design exceeds its text boxes or canvas. Reduce the font size, text or spacing. Last valid preview kept.", true);
+          return false;
+        }
+        $("screen").setAttribute("aria-label", `Example screen: ${findNode(candidate.root, "headline")?.text.replaceAll("\n", " ") || "custom design"}`);
+        state = candidate;
+        syncControls();
+        playMotion();
+        const note = activePreset === "waiting" ? " / browser-local clock only; exported JSON is a static snapshot" : "";
+        showStatus(`${count} nodes / ${new TextEncoder().encode(JSON.stringify(state, null, 2)).length.toLocaleString()} bytes / draft v2 preview${note}`);
+        return true;
+      } catch (error) {
+        showStatus(`${error.message} Last valid preview kept.`, true);
+        return false;
+      }
+    }
+    $("headline-input").addEventListener("input", (event) => {
+      const next = structuredClone(state);
+      findNode(next.root, "headline").text = event.target.value;
+      clockLive = false;
+      render(next);
+    });
+    $("font-target").addEventListener("change", syncControls);
+    $("font-size").addEventListener("input", (event) => {
+      const next = structuredClone(state);
+      findNode(next.root, $("font-target").value).font_size = sizes[Number(event.target.value)];
+      render(next);
+    });
+    $("accent").addEventListener("input", (event) => {
+      const next = structuredClone(state);
+      next.theme.background = event.target.value.toUpperCase();
+      render(next);
+    });
+    for (const button of document.querySelectorAll(".theme")) button.addEventListener("click", () => {
+      const next = structuredClone(state);
+      next.theme = structuredClone(palettes[button.dataset.theme]);
+      render(next);
+    });
+    const presets = Array.from(document.querySelectorAll(".preset"));
+    const drafts = new Map();
+    for (const button of presets) button.addEventListener("click", () => {
+      drafts.set(activePreset, { state, clockLive });
+      activePreset = button.dataset.preset;
+      const draft = drafts.get(activePreset);
+      clockLive = draft ? draft.clockLive : activePreset === "waiting";
+      render(draft?.state ?? example(activePreset));
+    });
+    const display = $("screen");
+    let swipeStart = null;
+    display.addEventListener("pointerdown", (event) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      swipeStart = event;
+      display.setPointerCapture(event.pointerId);
+    });
+    display.addEventListener("lostpointercapture", () => { swipeStart = null; });
+    display.addEventListener("pointerup", (event) => {
+      if (event.pointerId !== swipeStart?.pointerId) return;
+      const dx = event.clientX - swipeStart.clientX;
+      const dy = event.clientY - swipeStart.clientY;
+      swipeStart = null;
+      if (Math.abs(dx) < display.getBoundingClientRect().width * .18 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      const index = presets.findIndex(button => button.dataset.preset === activePreset);
+      presets[(index + (dx < 0 ? 1 : -1) + presets.length) % presets.length].click();
+    });
+    $("reset").addEventListener("click", () => {
+      clockLive = activePreset === "waiting";
+      render(example(activePreset));
+    });
+    $("motion-toggle").addEventListener("click", () => {
+      motionEnabled = !motionEnabled;
+      $("motion-toggle").setAttribute("aria-pressed", `${motionEnabled}`);
+      $("motion-toggle").textContent = motionEnabled ? "Motion on" : "Motion off";
+      playMotion();
+    });
+    $("replay").addEventListener("click", () => {
+      playMotion();
+      if (reducedMotion.matches) showStatus("Animation is paused because reduced motion is enabled on this computer.");
+    });
+    reducedMotion.addEventListener("change", playMotion);
+    $("physical-size").addEventListener("click", () => {
+      const physical = $("device-stage").classList.toggle("physical-size");
+      $("physical-size").setAttribute("aria-pressed", `${physical}`);
+      $("physical-size").textContent = physical ? "Back to design zoom" : "Show approximate desk size";
+      $("scale-caption").textContent = physical ? "APPROX. 38.8 MM DISPLAY WIDTH" : "ENLARGED DESIGN VIEW";
+    });
+    $("apply-json").addEventListener("click", () => {
+      try { if (render(JSON.parse($("json-editor").value))) clockLive = false; }
+      catch (error) { showStatus(`Invalid JSON: ${error.message}. Last valid preview kept.`, true); }
+    });
+    $("export").addEventListener("click", () => {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `smallform-${activePreset}-draft-v2.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showStatus("Draft v2 JSON exported. This is a concept, not a document for the current v1 firmware.");
+    });
+    new ResizeObserver(() => {
+      const scale = Math.min(1, ($("device-stage").clientWidth - 30) / 480);
+      $("screen").style.transform = `scale(${scale})`;
+    }).observe($("device-stage"));
+    setInterval(() => {
+      if (!clockLive || activePreset !== "waiting") return;
+      const currentTime = timeLabel();
+      if (findNode(state.root, "headline").text === currentTime) return;
+      const next = structuredClone(state);
+      findNode(next.root, "headline").text = currentTime;
+      findNode(next.root, "body").text = new Date().toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).toUpperCase();
+      render(next);
+    }, 1000);
+    render();
+  </script>
+</body>
+</html>

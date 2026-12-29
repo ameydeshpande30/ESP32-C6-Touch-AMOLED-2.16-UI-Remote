@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "background": "#F19689",
+  "widgets": [
+    {"type":"rect","x":208,"y":119,"width":64,"height":64,"radius":16,"color":"#321B20","motion":{"preset":"pulse","duration_ms":1800,"repeat":"until_replaced","color_end":"#2349C4"}},
+    {"type":"rect","x":236,"y":130,"width":8,"height":28,"radius":3,"color":"#FFF5DC"},
+    {"type":"rect","x":236,"y":164,"width":8,"height":8,"radius":3,"color":"#FFF5DC"},
+    {"type":"text","x":24,"y":220,"width":432,"height":60,"font_size":48,"align":"center","text":"AGENT","color":"#321B20"},
+    {"type":"text","x":24,"y":318,"width":432,"height":60,"font_size":48,"align":"center","text":"NEEDS YOU","color":"#321B20"}
+  ]
+}

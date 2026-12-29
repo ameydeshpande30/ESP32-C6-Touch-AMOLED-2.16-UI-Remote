@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "background": "#151A17",
+  "widgets": [
+    {"type":"rect","x":224,"y":100,"width":32,"height":32,"radius":16,"color":"#D6ED87","motion":{"preset":"pulse","duration_ms":2000,"repeat":"until_replaced"}},
+    {"type":"text","x":24,"y":208,"width":432,"height":44,"font_size":40,"align":"center","text":"Ready when","color":"#F2F5ED"},
+    {"type":"text","x":24,"y":268,"width":432,"height":44,"font_size":40,"align":"center","text":"you are.","color":"#F2F5ED"},
+    {"type":"text","x":24,"y":354,"width":432,"height":18,"font_size":16,"align":"center","text":"Connect over Bluetooth","color":"#B9C2B3"},
+    {"type":"text","x":24,"y":380,"width":432,"height":18,"font_size":16,"align":"center","text":"C6-Remote-UI","color":"#B9C2B3"}
+  ]
+}

@@ -1,0 +1,8 @@
+example_display was copied from Waveshare's
+ESP32-C6-Touch-AMOLED-2.16 repository at commit
+955fffd9c1c352094706761b416807d871d6a7ba:
+examples/esp-idf/common/components/example_display
+
+Copyright 2026 Waveshare Team. Apache-2.0; see LICENSE.
+Local changes: allow display-only fallback if touch fails, reduce partial draw buffer height
+from 100 to 20 lines, and use fixed 60% brightness. No vendor demos included.

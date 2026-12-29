@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "background": "#101820",
+  "widgets": [
+    {
+      "type": "text",
+      "x": 40,
+      "y": 120,
+      "width": 400,
+      "height": 32,
+      "text": "Hello from Rust over BLE",
+      "color": "#FFFFFF"
+    },
+    {
+      "type": "rect",
+      "x": 40,
+      "y": 168,
+      "width": 400,
+      "height": 2,
+      "color": "#36C9A5"
+    },
+    {
+      "type": "text",
+      "x": 40,
+      "y": 200,
+      "width": 400,
+      "height": 24,
+      "text": "Build progress: 72%",
+      "color": "#CED7DF"
+    },
+    {
+      "type": "progress",
+      "x": 40,
+      "y": 240,
+      "width": 400,
+      "height": 28,
+      "value": 72,
+      "color": "#36C9A5",
+      "track": "#334455"
+    }
+  ]
+}

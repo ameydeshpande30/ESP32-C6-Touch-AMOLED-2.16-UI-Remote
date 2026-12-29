@@ -1,0 +1,79 @@
+{
+  "version": 2,
+  "theme": {
+    "background": "#F19689",
+    "surface": "#F7AEA3",
+    "text": "#321B20",
+    "muted": "#573A34",
+    "accent": "#321B20",
+    "font_size": 16
+  },
+  "root": {
+    "type": "column",
+    "id": "screen",
+    "width": 480,
+    "height": 480,
+    "padding": 40,
+    "gap": 40,
+    "align": "center",
+    "justify": "center",
+    "children": [
+      {
+        "type": "column",
+        "id": "signal",
+        "width": 96,
+        "height": 66,
+        "align": "center",
+        "justify": "center",
+        "children": [
+          {
+            "type": "column",
+            "id": "signal-icon",
+            "width": 64,
+            "height": 64,
+            "background": "$text",
+            "radius": 16,
+            "gap": 6,
+            "align": "center",
+            "justify": "center",
+            "motion": {
+              "preset": "pulse",
+              "duration_ms": 1800,
+              "repeat": "until_replaced",
+              "color_end": "#2349C4"
+            },
+            "children": [
+              {
+                "type": "rect",
+                "id": "signal-stem",
+                "width": 8,
+                "height": 28,
+                "color": "#FFF5DC",
+                "radius": 3
+              },
+              {
+                "type": "rect",
+                "id": "signal-dot",
+                "width": 8,
+                "height": 8,
+                "color": "#FFF5DC",
+                "radius": 3
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "text",
+        "id": "headline",
+        "width": "fill",
+        "text": "AGENT\nNEEDS YOU",
+        "font_size": 48,
+        "line_gap": 26,
+        "color": "$text",
+        "align": "center",
+        "max_lines": 2
+      }
+    ]
+  }
+}
